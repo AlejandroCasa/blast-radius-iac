@@ -1,0 +1,58 @@
+name: CI — L2 Quality & DevSecOps Gate
+
+on:
+  push:
+    branches: ["main", "feat/**", "fix/**", "refactor/**"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-l2:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync dependencies (frozen)
+        run: uv sync --frozen
+
+      - name: Verify lockfile integrity
+        run: uv lock --check
+
+      - name: Lint & Format (ruff, black, isort)
+        run: |
+          uv run ruff check .
+          uv run black --check .
+          uv run isort --check-only --profile black .
+
+      - name: Strict Static Typing (mypy)
+        run: uv run mypy --strict app tests scripts
+
+      - name: SAST & Complexity (bandit, xenon)
+        run: |
+          uv run bandit -c pyproject.toml -r app/
+          uv run xenon --max-absolute B --max-modules A --max-average A app/
+
+      - name: Unit Tests & Branch Coverage (>= 85%)
+        run: uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=85
+
+  container-hardening:
+    runs-on: ubuntu-latest
+    needs: [quality-l2]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build hardened multi-stage image
+        run: docker build -t blast-radius-iac:ci .

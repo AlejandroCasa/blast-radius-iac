@@ -1,0 +1,85 @@
+{
+  "env": {
+    "BLAST_APP_NAME": "BlastRadius-IaC",
+    "BLAST_ENV": "development",
+    "BLAST_DB_PATH": "blast_radius.db"
+  },
+  "permissions": {
+    "allow": [
+      "Read",
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "Glob",
+      "Grep",
+      "LS",
+      "Task",
+      "Bash(uv run *)",
+      "Bash(uv sync *)",
+      "Bash(uv add *)",
+      "Bash(uv lock *)",
+      "Bash(make *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git checkout -b *)",
+      "Bash(git switch -c *)",
+      "Bash(git add *)",
+      "Bash(git commit -m *)",
+      "Bash(docker build *)"
+    ],
+    "deny": [
+      "Bash(git push origin main*)",
+      "Bash(git push origin master*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(pip *)",
+      "Bash(pip3 *)",
+      "Bash(rm -rf *)",
+      "Bash(terraform apply*)",
+      "Bash(tofu apply*)",
+      "Edit(.claude/**)",
+      "Edit(.pre-commit-config.yaml)",
+      "Edit(AGENTS.md)",
+      "Edit(CLAUDE.md)",
+      "Edit(scripts/claude_blast_guard.py)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-sync python scripts/claude_blast_guard.py pre-tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-sync python scripts/claude_blast_guard.py post-tool"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-sync python scripts/claude_blast_guard.py stop-gate"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ app_name }} — Interactive IaC Blast-Radius Cockpit</title>
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="eyebrow">ZERO-TRUST IAC SIMULATOR</span>
+        <h1>{{ app_name }}</h1>
+      </div>
+      <span class="badge" id="status-badge">v{{ version }} · READY</span>
+    </header>
+    <section class="canvas-placeholder" aria-label="Blast Radius Graph Canvas">
+      <p class="subtitle">
+        Local-first Terraform &amp; Kubernetes attack-path and FinOps simulator.
+      </p>
+      <p class="hint">
+        W49 P0 engine and interactive SVG graph cockpit pending Dual-Harness slot_2 kickoff.
+      </p>
+    </section>
+  </main>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

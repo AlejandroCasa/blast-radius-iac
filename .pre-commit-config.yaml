@@ -1,0 +1,28 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check .
+        language: system
+        pass_filenames: false
+      - id: black-check
+        name: black check
+        entry: uv run black --check .
+        language: system
+        pass_filenames: false
+      - id: isort-check
+        name: isort check
+        entry: uv run isort --check-only --profile black .
+        language: system
+        pass_filenames: false
+      - id: mypy-strict
+        name: mypy strict
+        entry: uv run mypy --strict app tests scripts
+        language: system
+        pass_filenames: false
+      - id: bandit-sast
+        name: bandit sast
+        entry: uv run bandit -c pyproject.toml -r app/
+        language: system
+        pass_filenames: false
