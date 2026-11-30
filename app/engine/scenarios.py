@@ -1,0 +1,115 @@
+"""Built-in demo scenarios backed by real Terraform plan JSON / Kubernetes YAML.
+
+Each scenario payload lives in ``app/engine/fixtures`` and is analyzed through
+the exact same parsing pipeline as user-submitted payloads.
+"""
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from app.engine.analyzer import analyze_payload
+from app.schemas import AnalysisResult, DemoScenarioSummary, RequestFormat
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """Static catalog metadata for a demo scenario."""
+
+    id: str
+    name: str
+    tagline: str
+    description: str
+    fixture: str
+    format: RequestFormat
+
+
+SCENARIOS: tuple[Scenario, ...] = (
+    Scenario(
+        id="public-s3-overprivileged-lambda",
+        name="Public S3 + Over-Privileged Lambda",
+        tagline="Anonymous Function URL to iam:* and production data",
+        description=(
+            "An unauthenticated Lambda Function URL invokes a function whose "
+            "execution role carries a legacy inline policy with iam:*, s3:*, and "
+            'rds:* on Resource "*", next to a public-read export bucket, a '
+            "Secrets Manager credential, and the production RDS instance."
+        ),
+        fixture="public_s3_overprivileged_lambda.tfplan.json",
+        format="terraform_json",
+    ),
+    Scenario(
+        id="exposed-k8s-pod-cluster-admin",
+        name="Exposed K8s Pod to cluster-admin",
+        tagline="Internet Ingress to cluster-admin and production secrets",
+        description=(
+            "A public Ingress and LoadBalancer Service front a privileged "
+            "Deployment with no NetworkPolicy whose ServiceAccount is bound to "
+            "cluster-admin, putting every Secret in the cluster (including "
+            "production database credentials) one token away."
+        ),
+        fixture="exposed_k8s_pod_cluster_admin.yaml",
+        format="kubernetes_yaml",
+    ),
+    Scenario(
+        id="multi-az-rds-nat-cost-spike",
+        name="Multi-AZ RDS + NAT Gateway Cost Spike",
+        tagline="Oversized Multi-AZ RDS, 3x NAT, and 0.0.0.0/0:5432",
+        description=(
+            "A plan that upsizes the checkout database to Multi-AZ "
+            "db.r6g.4xlarge, adds one NAT Gateway per AZ behind a public ALB, "
+            "and leaves a temporary 0.0.0.0/0:5432 security group rule on the "
+            "primary database."
+        ),
+        fixture="multi_az_rds_nat_cost_spike.tfplan.json",
+        format="terraform_json",
+    ),
+)
+
+SCENARIO_INDEX: dict[str, Scenario] = {scenario.id: scenario for scenario in SCENARIOS}
+
+
+class UnknownScenarioError(KeyError):
+    """Raised when a scenario id is not part of the built-in catalog."""
+
+
+def get_scenario(scenario_id: str) -> Scenario:
+    """Return catalog metadata or raise ``UnknownScenarioError``."""
+    try:
+        return SCENARIO_INDEX[scenario_id]
+    except KeyError as exc:
+        raise UnknownScenarioError(scenario_id) from exc
+
+
+def load_payload(scenario: Scenario) -> str:
+    """Read the raw fixture payload for a scenario."""
+    return (FIXTURES_DIR / scenario.fixture).read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=len(SCENARIOS))
+def analyze_scenario(scenario_id: str) -> AnalysisResult:
+    """Analyze a built-in scenario (cached; the engine is deterministic)."""
+    scenario = get_scenario(scenario_id)
+    return analyze_payload(load_payload(scenario), scenario.format, scenario.id)
+
+
+def summarize(scenario: Scenario) -> DemoScenarioSummary:
+    """Build a catalog card from the live analysis of a scenario."""
+    result = analyze_scenario(scenario.id)
+    return DemoScenarioSummary(
+        id=scenario.id,
+        name=scenario.name,
+        tagline=scenario.tagline,
+        source_format=result.source_format,
+        description=scenario.description,
+        blast_radius_score=result.blast_radius_score,
+        monthly_cost_usd=result.finops.total_monthly_cost_usd,
+        attack_path_count=len(result.attack_paths),
+    )
+
+
+def list_scenarios() -> list[DemoScenarioSummary]:
+    """Catalog of all built-in scenarios in a stable order."""
+    return [summarize(scenario) for scenario in SCENARIOS]

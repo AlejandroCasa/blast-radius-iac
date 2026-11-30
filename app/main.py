@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from app import __version__
+from app.api import router as api_router
 from app.config import get_settings
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
         StaticFiles(directory=str(BASE_DIR / "static")),
         name="static",
     )
+    application.include_router(api_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

@@ -1,0 +1,435 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.lambda_exec",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "lambda_exec",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "acme-orders-api-exec",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+            "tags": {"Environment": "production", "Owner": "platform-team"}
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role_policy.lambda_inline",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "lambda_inline",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "acme-orders-api-inline",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"LegacyBroadAccess\",\"Effect\":\"Allow\",\"Action\":[\"iam:*\",\"s3:*\",\"rds:*\"],\"Resource\":\"*\"},{\"Sid\":\"ReadDbCredentials\",\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"*\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_lambda_function.api",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "api",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "function_name": "acme-orders-api",
+            "runtime": "python3.12",
+            "handler": "app.handler",
+            "memory_size": 1024,
+            "timeout": 30,
+            "architectures": ["x86_64"],
+            "filename": "build/orders-api.zip",
+            "environment": [
+              {
+                "variables": {
+                  "EXPORT_BUCKET": "acme-orders-exports",
+                  "DB_SECRET_ID": "prod/orders/db-credentials"
+                }
+              }
+            ],
+            "tags": {"Environment": "production", "Owner": "platform-team"}
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_lambda_function_url.api",
+          "mode": "managed",
+          "type": "aws_lambda_function_url",
+          "name": "api",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "function_name": "acme-orders-api",
+            "authorization_type": "NONE",
+            "cors": [{"allow_origins": ["*"], "allow_methods": ["*"]}]
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_s3_bucket.exports",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "exports",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "acme-orders-exports",
+            "force_destroy": false,
+            "tags": {"Environment": "production", "Owner": "platform-team"}
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_s3_bucket_acl.exports",
+          "mode": "managed",
+          "type": "aws_s3_bucket_acl",
+          "name": "exports",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {"bucket": "acme-orders-exports", "acl": "public-read"},
+          "sensitive_values": {}
+        }
+      ],
+      "child_modules": [
+        {
+          "address": "module.data",
+          "resources": [
+            {
+              "address": "module.data.aws_secretsmanager_secret.db",
+              "mode": "managed",
+              "type": "aws_secretsmanager_secret",
+              "name": "db",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "name": "prod/orders/db-credentials",
+                "recovery_window_in_days": 7
+              },
+              "sensitive_values": {}
+            },
+            {
+              "address": "module.data.aws_secretsmanager_secret_version.db",
+              "mode": "managed",
+              "type": "aws_secretsmanager_secret_version",
+              "name": "db",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {"secret_string": "managed-by-rotation-lambda"},
+              "sensitive_values": {"secret_string": true}
+            },
+            {
+              "address": "module.data.aws_db_instance.orders",
+              "mode": "managed",
+              "type": "aws_db_instance",
+              "name": "orders",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 2,
+              "values": {
+                "identifier": "acme-orders-prod",
+                "engine": "postgres",
+                "engine_version": "16.4",
+                "instance_class": "db.m5.large",
+                "allocated_storage": 200,
+                "multi_az": true,
+                "publicly_accessible": false,
+                "storage_encrypted": true,
+                "username": "orders_admin",
+                "manage_master_user_password": true,
+                "tags": {"Environment": "production", "Owner": "platform-team"}
+              },
+              "sensitive_values": {}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_iam_role.lambda_exec",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "lambda_exec",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "acme-orders-api-exec",
+          "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "tags": {"Environment": "production", "Owner": "platform-team"}
+        },
+        "after_unknown": {"arn": true, "id": true, "unique_id": true}
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.lambda_inline",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "lambda_inline",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "acme-orders-api-inline",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"LegacyBroadAccess\",\"Effect\":\"Allow\",\"Action\":[\"iam:*\",\"s3:*\",\"rds:*\"],\"Resource\":\"*\"},{\"Sid\":\"ReadDbCredentials\",\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"*\"}]}",
+          "role": null
+        },
+        "after_unknown": {"id": true, "role": true}
+      }
+    },
+    {
+      "address": "aws_lambda_function.api",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "function_name": "acme-orders-api",
+          "runtime": "python3.12",
+          "memory_size": 1024,
+          "architectures": ["x86_64"],
+          "role": null
+        },
+        "after_unknown": {"arn": true, "role": true, "qualified_arn": true}
+      }
+    },
+    {
+      "address": "aws_lambda_function_url.api",
+      "mode": "managed",
+      "type": "aws_lambda_function_url",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"function_name": "acme-orders-api", "authorization_type": "NONE"},
+        "after_unknown": {"function_url": true, "url_id": true}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.exports",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "exports",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"bucket": "acme-orders-exports", "force_destroy": false},
+        "after_unknown": {"arn": true, "id": true}
+      }
+    },
+    {
+      "address": "aws_s3_bucket_acl.exports",
+      "mode": "managed",
+      "type": "aws_s3_bucket_acl",
+      "name": "exports",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"bucket": "acme-orders-exports", "acl": "public-read"},
+        "after_unknown": {"id": true}
+      }
+    },
+    {
+      "address": "module.data.aws_secretsmanager_secret.db",
+      "module_address": "module.data",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret",
+      "name": "db",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"name": "prod/orders/db-credentials", "recovery_window_in_days": 7},
+        "after_unknown": {"arn": true, "id": true}
+      }
+    },
+    {
+      "address": "module.data.aws_secretsmanager_secret_version.db",
+      "module_address": "module.data",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret_version",
+      "name": "db",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"secret_string": "managed-by-rotation-lambda", "secret_id": null},
+        "after_unknown": {"secret_id": true, "version_id": true}
+      }
+    },
+    {
+      "address": "module.data.aws_db_instance.orders",
+      "module_address": "module.data",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "identifier": "acme-orders-prod",
+          "instance_class": "db.m5.large",
+          "allocated_storage": 200,
+          "multi_az": true,
+          "publicly_accessible": false,
+          "storage_encrypted": true
+        },
+        "after_unknown": {"arn": true, "endpoint": true, "address": true}
+      }
+    },
+    {
+      "address": "data.aws_caller_identity.current",
+      "mode": "data",
+      "type": "aws_caller_identity",
+      "name": "current",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {"actions": ["read"], "before": null, "after": {}, "after_unknown": {}}
+    }
+  ],
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "expressions": {"region": {"constant_value": "us-east-1"}}
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.lambda_exec",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "lambda_exec",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {"constant_value": "acme-orders-api-exec"},
+            "assume_role_policy": {"references": ["data.aws_iam_policy_document.lambda_trust.json", "data.aws_iam_policy_document.lambda_trust"]}
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.lambda_inline",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "lambda_inline",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {"constant_value": "acme-orders-api-inline"},
+            "role": {"references": ["aws_iam_role.lambda_exec.id", "aws_iam_role.lambda_exec"]},
+            "policy": {"references": ["var.legacy_policy_json"]}
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_lambda_function.api",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "api",
+          "provider_config_key": "aws",
+          "expressions": {
+            "function_name": {"constant_value": "acme-orders-api"},
+            "role": {"references": ["aws_iam_role.lambda_exec.arn", "aws_iam_role.lambda_exec"]},
+            "environment": [
+              {"variables": {"references": ["var.export_bucket_name", "module.data.secret_name"]}}
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_lambda_function_url.api",
+          "mode": "managed",
+          "type": "aws_lambda_function_url",
+          "name": "api",
+          "provider_config_key": "aws",
+          "expressions": {
+            "function_name": {"references": ["aws_lambda_function.api.function_name", "aws_lambda_function.api"]},
+            "authorization_type": {"constant_value": "NONE"}
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket.exports",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "exports",
+          "provider_config_key": "aws",
+          "expressions": {"bucket": {"references": ["var.export_bucket_name"]}},
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket_acl.exports",
+          "mode": "managed",
+          "type": "aws_s3_bucket_acl",
+          "name": "exports",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {"references": ["aws_s3_bucket.exports.id", "aws_s3_bucket.exports"]},
+            "acl": {"constant_value": "public-read"}
+          },
+          "schema_version": 0
+        }
+      ],
+      "module_calls": {
+        "data": {
+          "source": "./modules/data",
+          "module": {
+            "resources": [
+              {
+                "address": "aws_secretsmanager_secret.db",
+                "mode": "managed",
+                "type": "aws_secretsmanager_secret",
+                "name": "db",
+                "provider_config_key": "aws",
+                "expressions": {"name": {"constant_value": "prod/orders/db-credentials"}},
+                "schema_version": 0
+              },
+              {
+                "address": "aws_secretsmanager_secret_version.db",
+                "mode": "managed",
+                "type": "aws_secretsmanager_secret_version",
+                "name": "db",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "secret_id": {"references": ["aws_secretsmanager_secret.db.id", "aws_secretsmanager_secret.db"]}
+                },
+                "schema_version": 0
+              },
+              {
+                "address": "aws_db_instance.orders",
+                "mode": "managed",
+                "type": "aws_db_instance",
+                "name": "orders",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "identifier": {"constant_value": "acme-orders-prod"},
+                  "instance_class": {"constant_value": "db.m5.large"},
+                  "multi_az": {"constant_value": true}
+                },
+                "schema_version": 2
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "timestamp": "2026-11-30T09:00:00Z",
+  "errored": false
+}
