@@ -1,81 +1,113 @@
+/*
+ * BlastRadius-IaC design tokens.
+ * Calibrated dark editorial palette, system font stacks only (offline, zero CDN).
+ */
 :root {
-  --bg-canvas: #0b0d10;
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #090b10;
   --bg-surface: #12161c;
+  --bg-elevated: #181e27;
+  --bg-inset: #0d1016;
   --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --grid-dot: rgba(255, 255, 255, 0.07);
+
+  /* Text */
   --text-primary: #f2f4f8;
-  --text-muted: #98a2b3;
-  --accent-signal: #e5a93c;
-  --accent-danger: #e5534b;
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --text-secondary: #c3cad6;
+  --text-muted: #8a94a6;
+  --text-faint: #5b6476;
+
+  /* Semantic signal palette */
+  --signal-coral: #ff3366;
+  --signal-coral-soft: rgba(255, 51, 102, 0.16);
+  --signal-amber: #e5a93c;
+  --signal-amber-soft: rgba(229, 169, 60, 0.16);
+  --signal-cyan: #38bdf8;
+  --signal-cyan-soft: rgba(56, 189, 248, 0.14);
+  --signal-teal: #2dd4bf;
+  --signal-teal-soft: rgba(45, 212, 191, 0.14);
+  --signal-slate: #64748b;
+
+  /* Severity mapping */
+  --sev-critical: var(--signal-coral);
+  --sev-high: var(--signal-amber);
+  --sev-medium: var(--signal-cyan);
+  --sev-low: var(--signal-teal);
+
+  /* Typography */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono",
+    Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Geometry */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --shadow-pop: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
 }
 
 body {
   margin: 0;
-  min-height: 100vh;
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
-.shell {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 2rem 1.5rem;
-}
-
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.eyebrow {
-  display: block;
+.num,
+.mono {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.14em;
-  color: var(--accent-signal);
+  font-variant-numeric: tabular-nums;
 }
 
-h1 {
-  margin: 0.25rem 0 0;
-  font-size: 1.5rem;
-  font-weight: 600;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.badge {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: 999px;
-  background: var(--bg-surface);
-  color: var(--text-muted);
+:focus-visible {
+  outline: 2px solid var(--signal-cyan);
+  outline-offset: 2px;
 }
 
-.canvas-placeholder {
-  margin-top: 2rem;
-  padding: 2rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: 12px;
-  background: var(--bg-surface);
-}
-
-.subtitle {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-.hint {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  color: var(--text-muted);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

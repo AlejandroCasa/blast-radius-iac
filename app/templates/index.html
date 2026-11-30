@@ -3,27 +3,202 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ app_name }} — Interactive IaC Blast-Radius Cockpit</title>
+  <meta name="color-scheme" content="dark" />
+  <title>{{ app_name }} | Interactive IaC Blast-Radius Cockpit</title>
   <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/cockpit.css" />
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
+  <div class="cockpit" id="cockpit">
+    <header class="topbar" role="banner">
       <div class="brand">
-        <span class="eyebrow">ZERO-TRUST IAC SIMULATOR</span>
-        <h1>{{ app_name }}</h1>
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-opacity="0.25" />
+          <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-opacity="0.5" />
+          <circle cx="16" cy="16" r="3.5" fill="currentColor" />
+        </svg>
+        <div class="brand-text">
+          <span class="eyebrow">ZERO-TRUST IAC SIMULATOR</span>
+          <h1 class="brand-name">{{ app_name }}</h1>
+        </div>
+        <span class="status-pill" id="health-pill" data-state="pending">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="health-text">v{{ version }} / CONNECTING</span>
+        </span>
       </div>
-      <span class="badge" id="status-badge">v{{ version }} · READY</span>
+
+      <nav class="scenario-switcher" id="scenario-switcher" aria-label="Demo scenarios">
+        <span class="switcher-skeleton">Loading scenarios</span>
+      </nav>
+
+      <div class="actions" role="group" aria-label="Cockpit actions">
+        <button type="button" class="btn btn-primary" id="btn-analyze" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h6.5L13 6v7.5H3z M9.5 2.5V6H13 M5.5 9h5 M5.5 11.5h3.5" /></svg>
+          Analyze Custom IaC
+        </button>
+        <button type="button" class="btn" id="btn-export-svg">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8 M4.5 7.5 8 11l3.5-3.5 M3 13.5h10" /></svg>
+          Export SVG
+        </button>
+        <button type="button" class="btn" id="btn-export-png">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11z M2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5" /><circle cx="10.5" cy="6" r="1" /></svg>
+          Export PNG
+        </button>
+      </div>
     </header>
-    <section class="canvas-placeholder" aria-label="Blast Radius Graph Canvas">
-      <p class="subtitle">
-        Local-first Terraform &amp; Kubernetes attack-path and FinOps simulator.
-      </p>
-      <p class="hint">
-        W49 P0 engine and interactive SVG graph cockpit pending Dual-Harness slot_2 kickoff.
-      </p>
+
+    <section class="kpi-strip" id="kpi-strip" aria-label="Risk and cost telemetry">
+      <article class="kpi-card" id="kpi-score" data-tone="neutral">
+        <h2 class="kpi-label">BLAST RADIUS SCORE</h2>
+        <p class="kpi-value num"><span id="kpi-score-value">--</span><span class="kpi-unit">/ 100</span></p>
+        <div class="meter" role="meter" aria-label="Blast radius score" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="kpi-score-meter">
+          <span class="meter-fill" id="kpi-score-fill"></span>
+        </div>
+        <p class="kpi-detail" id="kpi-score-detail">Awaiting analysis</p>
+      </article>
+      <article class="kpi-card" id="kpi-paths" data-tone="neutral">
+        <h2 class="kpi-label">ATTACK PATHS</h2>
+        <p class="kpi-value num" id="kpi-paths-value">--</p>
+        <p class="kpi-detail num" id="kpi-paths-detail">critical / high</p>
+      </article>
+      <article class="kpi-card" id="kpi-cost" data-tone="amber">
+        <h2 class="kpi-label">MONTHLY FINOPS EST.</h2>
+        <p class="kpi-value num"><span id="kpi-cost-value">--</span><span class="kpi-unit">/ mo</span></p>
+        <p class="kpi-detail" id="kpi-cost-detail">Offline list-price model</p>
+      </article>
+      <article class="kpi-card" id="kpi-savings" data-tone="teal">
+        <h2 class="kpi-label">POTENTIAL SAVINGS</h2>
+        <p class="kpi-value num"><span id="kpi-savings-value">--</span><span class="kpi-unit">/ mo</span></p>
+        <p class="kpi-detail" id="kpi-savings-detail">Rightsizing and topology hints</p>
+      </article>
     </section>
-  </main>
+
+    <main class="workspace" id="workspace">
+      <section class="stage" aria-labelledby="stage-title">
+        <header class="stage-header">
+          <div class="stage-heading">
+            <span class="eyebrow eyebrow-muted" id="stage-format">SCENARIO</span>
+            <h2 class="stage-title" id="stage-title">Loading topology</h2>
+          </div>
+          <div class="toolbar" role="toolbar" aria-label="Graph controls">
+            <button type="button" class="tool" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9 M3.5 8h9" /></svg>
+            </button>
+            <button type="button" class="tool" data-action="zoom-out" title="Zoom out" aria-label="Zoom out">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg>
+            </button>
+            <button type="button" class="tool" data-action="reset" title="Reset view" aria-label="Reset view">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6 M13.5 6V2.5H10 M2.5 10v3.5H6 M13.5 10v3.5H10" /></svg>
+            </button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button type="button" class="tool tool-wide" data-action="toggle-paths" aria-pressed="true" id="btn-toggle-paths" title="Toggle attack-path overlay">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5 6 8l3 2.5L14 4 M10.5 4H14v3.5" /></svg>
+              <span>Attack Paths</span>
+            </button>
+            <button type="button" class="tool tool-wide" data-action="clear" title="Clear selection">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
+              <span>Clear</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="graph-canvas" id="graph-canvas" aria-label="Interactive blast-radius graph">
+          <p class="graph-empty" id="graph-empty">Select a scenario or paste a plan to render the blast-radius graph.</p>
+        </div>
+
+        <footer class="legend" aria-label="Graph legend">
+          <span class="legend-item"><span class="swatch swatch-public" aria-hidden="true"></span>Public Exposure</span>
+          <span class="legend-item"><span class="swatch swatch-attack" aria-hidden="true"></span>Critical Attack Vector</span>
+          <span class="legend-item"><span class="swatch swatch-blast" aria-hidden="true"></span>Blast Impact</span>
+          <span class="legend-item"><span class="swatch swatch-internal" aria-hidden="true"></span>Internal</span>
+          <span class="legend-hint">Click any node to simulate compromise. Drag to pan, scroll to zoom.</span>
+        </footer>
+      </section>
+
+      <aside class="inspector" id="inspector" aria-label="Inspector">
+        <div class="tabs" role="tablist" aria-label="Inspector views">
+          <button type="button" role="tab" class="tab" id="tab-paths" aria-controls="panel-paths" aria-selected="true">Attack Paths</button>
+          <button type="button" role="tab" class="tab" id="tab-node" aria-controls="panel-node" aria-selected="false" tabindex="-1">Node Impact</button>
+          <button type="button" role="tab" class="tab" id="tab-finops" aria-controls="panel-finops" aria-selected="false" tabindex="-1">FinOps</button>
+        </div>
+
+        <section class="panel" role="tabpanel" id="panel-paths" aria-labelledby="tab-paths">
+          <ol class="path-list" id="path-list"></ol>
+          <section class="remediation" id="remediation" aria-labelledby="remediation-title">
+            <header class="remediation-header">
+              <h3 class="section-title" id="remediation-title">Remediation Preview</h3>
+              <button type="button" class="btn btn-small" id="btn-copy-patch">
+                <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5h7v8h-7z M3.5 10.5v-8h7" /></svg>
+                Copy Patch
+              </button>
+            </header>
+            <div class="subtabs" role="tablist" aria-label="Remediation format">
+              <button type="button" role="tab" class="subtab" data-remediation="terraform" aria-selected="true">Terraform HCL</button>
+              <button type="button" role="tab" class="subtab" data-remediation="rego" aria-selected="false" tabindex="-1">OPA / Rego</button>
+              <button type="button" role="tab" class="subtab" data-remediation="k8s" aria-selected="false" tabindex="-1">Kubernetes YAML</button>
+            </div>
+            <pre class="code-block" id="remediation-code" tabindex="0"><code>Select an attack path to preview its remediation patch.</code></pre>
+          </section>
+        </section>
+
+        <section class="panel" role="tabpanel" id="panel-node" aria-labelledby="tab-node" hidden>
+          <div id="node-detail" class="node-detail">
+            <p class="empty-state">Click a node in the graph to simulate its compromise and inspect the blast radius.</p>
+          </div>
+        </section>
+
+        <section class="panel" role="tabpanel" id="panel-finops" aria-labelledby="tab-finops" hidden>
+          <div id="finops-detail" class="finops-detail">
+            <p class="empty-state">No cost model loaded.</p>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <dialog class="modal" id="analyze-modal" aria-labelledby="analyze-title">
+    <form class="modal-form" id="analyze-form" method="dialog" novalidate>
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow">OFFLINE ANALYSIS</span>
+          <h2 class="modal-title" id="analyze-title">Analyze Custom IaC</h2>
+        </div>
+        <button type="button" class="tool" id="btn-analyze-close" aria-label="Close dialog">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
+        </button>
+      </header>
+      <p class="modal-copy">
+        Paste <code>terraform show -json</code> output or Kubernetes YAML manifests.
+        Parsing and simulation run 100% locally; nothing leaves this machine.
+      </p>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Format</span>
+          <select id="analyze-format" name="format">
+            <option value="auto" selected>Auto-detect</option>
+            <option value="terraform_json">Terraform plan JSON</option>
+            <option value="kubernetes_yaml">Kubernetes YAML</option>
+          </select>
+        </label>
+        <label class="field field-grow">
+          <span class="field-label">Scenario name</span>
+          <input id="analyze-name" name="scenario_name" type="text" maxlength="120" value="custom-plan" required />
+        </label>
+      </div>
+      <label class="field">
+        <span class="field-label">Payload</span>
+        <textarea id="analyze-payload" name="payload" rows="14" spellcheck="false" placeholder='{"format_version": "1.2", "planned_values": { ... }}' required></textarea>
+      </label>
+      <p class="form-error" id="analyze-error" role="alert" hidden></p>
+      <footer class="modal-footer">
+        <button type="button" class="btn" id="btn-analyze-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="btn-analyze-submit">Run Blast-Radius Analysis</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
   <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>
