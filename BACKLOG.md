@@ -7,6 +7,28 @@
 - [x] `engine/iac-graph-and-attack-paths`: Deterministic parser for `terraform show -json` plans and Kubernetes YAML manifests building a directed dependency graph (`nodes`, `edges`, `blast_radius_score`, critical privilege-escalation paths from public ingress to `iam:*`/`cluster-admin`/DBs, and deterministic monthly FinOps delta). Include 3 realistic built-in demo scenarios (Public S3 + Over-Privileged Lambda, Exposed K8s Pod to `cluster-admin`, Multi-AZ RDS + NAT Gateway Cost Spike).
 - [x] `ui/interactive-blast-graph-cockpit`: Taste-driven editorial interactive SVG/Canvas graph cockpit (`app/templates/index.html` + native ES Modules) with zero-emoji iconography, node click blast-radius highlight, critical attack-path overlay, FinOps cost impact drawer, remediation diff preview (Terraform / OPA Rego / `NetworkPolicy`), and 1-click SVG/PNG export for technical reviews.
 
-### P1 — Remediation & Persistence (W49 / W50)
-- [ ] `persistence/sqlite-snapshot-diff`: Persist analysis runs in SQLite WAL and compute before/after blast-radius & FinOps diffs across two Terraform plans.
-- [ ] `remediation/opa-rego-exporter`: Export deterministic OPA/Rego Conftest policies blocking detected critical attack paths.
+### P1 — Deferred & Consolidated into W50
+- [ ] `persistence/sqlite-snapshot-diff`: Consolidated into `W50` (`engine/sqlite-wal-and-graph-diff`).
+- [ ] `remediation/opa-rego-exporter`: Consolidated into `W50` (`policy/declarative-catalog-and-verified-rego`).
+
+## Sprint 2026-W50 (Engine Depth, CI/MCP Integration & Visual Product)
+
+### Technical Objectives (5)
+- [ ] `engine/sqlite-wal-and-graph-diff`: Implement SQLite WAL snapshot persistence (`app/store.py`, SHA-256 payload indexing) and structural graph diffing (`base` vs `head`) computing added/removed nodes, new/resolved attack paths, blast-radius delta, and FinOps cost delta.
+- [ ] `engine/hybrid-irsa-linker-and-hcl2`: Implement cross-layer `hybrid` graph linking between Kubernetes (`ServiceAccount` IRSA/Workload Identity annotations, `Pod`) and Terraform AWS IAM roles, plus lightweight HCL2 (`.tf`) parsing fallback when `terraform show -json` is unavailable.
+- [ ] `cli/deterministic-check-and-sarif`: Expose a zero-server `blast-radius check` CLI entrypoint in `pyproject.toml` with configurable CI gates (`--max-blast-score`, `--fail-on-critical-path`, `--max-finops-delta`) and SARIF 2.1.0 output for GitHub Code Scanning.
+- [ ] `policy/declarative-catalog-and-verified-rego`: Externalize attack-path heuristics, FinOps pricing tables, and remediation templates into versioned YAML catalogs, and export deterministic OPA/Rego Conftest policies validated in tests (`opa check` / `conftest`).
+- [ ] `mcp/embedded-readonly-server`: Expose deterministic read-only MCP tools (`analyze_iac`, `simulate_compromise`, `diff_plans`, `export_rego`) over `stdio` / Streamable HTTP reusing `app/engine` and Pydantic v2 contracts (`$0/mes`, offline).
+
+### Product & UX Objectives (5)
+- [ ] `ui/pr-blast-diff-comparator`: Visual Before/After PR comparator in the cockpit highlighting closed attack paths (green), newly introduced paths (red), and monthly FinOps delta banner.
+- [ ] `ui/interactive-what-if-remediation`: Live "What-If" remediation toggles in the inspector (e.g., restrict `0.0.0.0/0`, scope `iam:*`, attach `NetworkPolicy`) that recalculate `blast_radius_score` and FinOps savings in real time.
+- [ ] `ui/cross-layer-identity-pivot-view`: Unified visualization of cross-layer attack chains (`Ingress -> Pod -> ServiceAccount/IRSA -> AWS IAM -> RDS/S3`) highlighting the exact identity pivot node.
+- [ ] `export/pr-security-finops-brief`: 1-click and API export of an executive Markdown + embedded SVG brief ready for Pull Requests (risk summary, critical paths table, top cost drivers, collapsible HCL/Rego patches).
+- [ ] `scenarios/ai-infra-and-multicloud-catalog`: Expand built-in demo scenarios with high-impact modern patterns (exposed RAG/Vector DB + S3 bucket with Bedrock/Vertex role, unencrypted Terraform state + wildcard CI/CD OIDC, K8s GPU node pool FinOps spike).
+
+## Sprint 2026-W51 (Marketplace Skill & Aegis-MCP Companion Suite)
+
+### Plugin, Skill & Ecosystem Refinements
+- [ ] `plugin/marketplace-skill-and-mcp-bundle`: Package `plugins/blast-radius-iac/` mirroring `plugins/aegis-mcp/` (`plugin.json`, `mcp_config.json`, `skills/blast-radius-iac/SKILL.md`, `rules/AGENTS.md`, `examples/policies/`, `assets/logo.svg`) as a publishable pre-deploy IaC & FinOps guardrail companion to `aegis-mcp`.
+- [ ] `plugin/aegis-mcp-companion-hardening`: Refine skill workflows, policy templates, and end-to-end Aegis-MCP + BlastRadius-IaC integration improvements identified during W50 execution.
