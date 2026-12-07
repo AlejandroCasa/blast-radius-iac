@@ -31,6 +31,13 @@
   --signal-teal-soft: rgba(45, 212, 191, 0.14);
   --signal-slate: #64748b;
 
+  /* PR diff semantics: green = resolved / favorable, coral = introduced / regression */
+  --signal-green: #22c55e;
+  --signal-green-soft: rgba(34, 197, 94, 0.16);
+  --diff-resolved: var(--signal-green);
+  --diff-introduced: var(--signal-coral);
+  --diff-persisting: var(--signal-amber);
+
   /* Severity mapping */
   --sev-critical: var(--signal-coral);
   --sev-high: var(--signal-amber);

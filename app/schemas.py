@@ -261,6 +261,19 @@ class DiffRequest(BaseModel):
         )
 
 
+class DiffSample(BaseModel):
+    """A built-in Before/After pull-request pair for the cockpit comparator."""
+
+    title: str
+    description: str
+    base_name: str
+    head_name: str
+    base_format: RequestFormat
+    head_format: RequestFormat
+    base_payload: str
+    head_payload: str
+
+
 class DiffResponse(BaseModel):
     """Both analyses plus their deterministic structural diff."""
 

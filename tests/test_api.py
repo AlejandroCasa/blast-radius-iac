@@ -392,3 +392,45 @@ def test_diff_inline_invalid_payload_returns_400() -> None:
     )
     assert response.status_code == 400
     assert "invalid JSON" in response.json()["detail"]
+
+
+def test_diff_sample_returns_before_after_pr_pair() -> None:
+    response = client.get("/api/v1/diff/sample")
+    assert response.status_code == 200
+    sample = response.json()
+    assert sample["base_format"] == "kubernetes_yaml"
+    assert sample["head_format"] == "kubernetes_yaml"
+    assert sample["base_name"] != sample["head_name"]
+    assert sample["base_payload"] == load_payload(
+        get_scenario("exposed-k8s-pod-cluster-admin")
+    )
+    assert "billing-export" in sample["head_payload"]
+
+
+@pytest.mark.usefixtures("store")
+def test_diff_sample_shows_resolved_and_introduced_paths() -> None:
+    sample = client.get("/api/v1/diff/sample").json()
+    response = client.post(
+        "/api/v1/diff",
+        json={
+            key: sample[key]
+            for key in (
+                "base_payload",
+                "head_payload",
+                "base_format",
+                "head_format",
+                "base_name",
+                "head_name",
+            )
+        },
+    )
+    assert response.status_code == 200
+    diff = response.json()["diff"]
+    resolved = diff["resolved_attack_paths"]
+    assert any(path["severity"] == "critical" for path in resolved)
+    assert diff["new_attack_paths"]
+    assert diff["persisting_attack_paths"]
+    assert diff["finops_delta_usd"] != 0
+    assert diff["blast_radius_delta"] < 0
+    assert diff["status"] == "regressed"
+    assert diff["added_nodes"] and diff["removed_nodes"] and diff["changed_nodes"]

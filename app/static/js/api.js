@@ -72,6 +72,47 @@ export function analyzePayload({ format, payload, scenarioName }) {
   });
 }
 
+/** GET /api/v1/snapshots -> SnapshotSummary[] (most recent first) */
+export function fetchSnapshots(limit = 50) {
+  return request(`/api/v1/snapshots?limit=${encodeURIComponent(limit)}`);
+}
+
+/** POST /api/v1/snapshots -> SnapshotDetail (201 created, 200 duplicate) */
+export function createSnapshot({ format, payload, scenarioName }) {
+  return request("/api/v1/snapshots", {
+    method: "POST",
+    body: JSON.stringify({ format, payload, scenario_name: scenarioName }),
+  });
+}
+
+/** POST /api/v1/diff (snapshot mode) -> DiffResponse */
+export function diffSnapshots(baseSnapshotId, headSnapshotId) {
+  return request("/api/v1/diff", {
+    method: "POST",
+    body: JSON.stringify({ base_snapshot_id: baseSnapshotId, head_snapshot_id: headSnapshotId }),
+  });
+}
+
+/** POST /api/v1/diff (inline mode) -> DiffResponse */
+export function diffPayloads({ base, head }) {
+  return request("/api/v1/diff", {
+    method: "POST",
+    body: JSON.stringify({
+      base_payload: base.payload,
+      base_format: base.format,
+      base_name: base.name,
+      head_payload: head.payload,
+      head_format: head.format,
+      head_name: head.name,
+    }),
+  });
+}
+
+/** GET /api/v1/diff/sample -> DiffSample (built-in Before/After PR pair) */
+export function fetchDiffSample() {
+  return request("/api/v1/diff/sample");
+}
+
 /** POST /api/v1/scenarios/{id}/simulate/{node} -> BlastRadiusImpact */
 export function simulateNode(scenarioId, nodeId) {
   const node = nodeId.split("/").map(encodeURIComponent).join("/");

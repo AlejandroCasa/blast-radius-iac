@@ -236,6 +236,8 @@ function buildDefs() {
     arrowMarker("br-arrow", "rgba(152,162,179,0.6)"),
     arrowMarker("br-arrow-attack", "#ff3366"),
     arrowMarker("br-arrow-blast", "#e5a93c"),
+    arrowMarker("br-arrow-resolved", "#22c55e"),
+    arrowMarker("br-arrow-introduced", "#ff3366"),
     s(
       "pattern",
       { id: "br-dot-grid", width: 22, height: 22, patternUnits: "userSpaceOnUse" },
@@ -244,13 +246,28 @@ function buildDefs() {
   );
 }
 
+/** Structural diff class for merged PR graphs: diff-added / diff-removed / diff-changed. */
+export function diffStateClass(item) {
+  return DIFF_STATES.has(item.diffState) ? `diff-${item.diffState}` : "";
+}
+
+const DIFF_STATES = new Set(["added", "removed", "changed"]);
+const DIFF_PATH_CLASSES = ["diff-resolved", "diff-introduced", "diff-persisting"];
+
+function nodeTag(node) {
+  if (node.diffState === "added" || node.diffState === "removed") {
+    return node.diffState.toUpperCase();
+  }
+  return node.exposure === "public" ? "PUBLIC" : node.category.replace("k8s_", "k8s ").toUpperCase();
+}
+
 function buildNode(node, pos) {
   const isPublic = node.exposure === "public";
-  const tag = isPublic ? "PUBLIC" : node.category.replace("k8s_", "k8s ").toUpperCase();
+  const tag = nodeTag(node);
   return s(
     "g",
     {
-      class: "node",
+      class: `node ${diffStateClass(node)}`.trim(),
       transform: `translate(${pos.x},${pos.y})`,
       tabindex: 0,
       role: "button",
@@ -265,7 +282,7 @@ function buildNode(node, pos) {
     s("text", { class: "node-type", x: 15, y: 41, text: truncate(node.resource_type, 28) }),
     s("text", { class: "node-score", x: CARD_W - 12, y: 24, text: node.risk_score }),
     s("text", {
-      class: isPublic ? "node-tag" : "node-tag is-muted",
+      class: isPublic || node.diffState === "added" || node.diffState === "removed" ? "node-tag" : "node-tag is-muted",
       x: CARD_W - 12,
       y: 41,
       text: truncate(tag, 12),
@@ -278,7 +295,7 @@ function buildEdge(edge, positions) {
   return s(
     "g",
     {
-      class: "edge",
+      class: `edge ${diffStateClass(edge)}`.trim(),
       dataset: {
         id: `${edge.source}->${edge.target}`,
         source: edge.source,
@@ -376,22 +393,57 @@ export class BlastGraph {
 
   /**
    * Apply a highlight state.
+   *
+   * `diffPath` focuses one PR-diff hop chain in its kind color; `diffPaths`
+   * is the PR Diff overview (every listed path lit at once, plus all added,
+   * removed, and changed resources kept fully visible).
+   *
    * @param {{path?: {nodes: string[], edges: string[]}|null,
-   *          blast?: {origin: string, affected: string[], critical: string[]}|null}} state
+   *          blast?: {origin: string, affected: string[], critical: string[]}|null,
+   *          diffPath?: {nodes: string[], edges: string[], kind: "resolved"|"introduced"|"persisting"}|null,
+   *          diffPaths?: Array<{nodes: string[], edges: string[], kind: string}>|null}} state
    */
-  highlight({ path = null, blast = null } = {}) {
+  highlight({ path = null, blast = null, diffPath = null, diffPaths = null } = {}) {
     if (!this.svg) {
       return;
     }
-    const nodeClasses = ["is-lit", "on-path", "blast-origin", "blast-hit", "blast-critical"];
-    const edgeClasses = ["is-lit", "on-path", "blast-edge"];
+    const nodeClasses = ["is-lit", "on-path", "blast-origin", "blast-hit", "blast-critical", ...DIFF_PATH_CLASSES];
+    const edgeClasses = ["is-lit", "on-path", "blast-edge", ...DIFF_PATH_CLASSES];
     this.nodeEls.forEach((el) => el.classList.remove(...nodeClasses));
     this.edgeEls.forEach((el) => el.classList.remove(...edgeClasses));
-    this.svg.classList.toggle("is-focused", Boolean(blast || path));
+    const diffSet = diffPath ? [diffPath] : diffPaths ?? [];
+    this.svg.classList.toggle("is-focused", Boolean(blast || path || diffSet.length));
     if (blast) {
       this.applyBlast(blast);
     } else if (path) {
       this.applyPath(path);
+    } else if (diffSet.length) {
+      diffSet.forEach((entry) => this.applyDiffPath(entry));
+      if (!diffPath) {
+        this.lightStructuralChanges();
+      }
+    }
+  }
+
+  applyDiffPath({ nodes, edges, kind }) {
+    const kindClass = `diff-${kind}`;
+    const edgeIds = new Set(edges);
+    for (const id of nodes) {
+      this.nodeEls.get(id)?.classList.add("is-lit", kindClass);
+    }
+    for (const el of this.edgeEls) {
+      if (edgeIds.has(el.dataset.id)) {
+        el.classList.add("is-lit", kindClass);
+      }
+    }
+  }
+
+  lightStructuralChanges() {
+    const states = [...DIFF_STATES].map((state) => `diff-${state}`);
+    for (const el of [...this.nodeEls.values(), ...this.edgeEls]) {
+      if (states.some((cls) => el.classList.contains(cls))) {
+        el.classList.add("is-lit");
+      }
     }
   }
 

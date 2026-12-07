@@ -1,11 +1,12 @@
 /**
  * Right-hand inspector drawer: Attack Paths (+ remediation preview),
- * Node Impact, and FinOps tabs.
+ * Node Impact, FinOps, and PR Diff tabs (the PR Diff panel body is rendered
+ * by diff.js and shows an empty state until a PR comparison is run).
  */
 
 import { formatUsd, h, mount, truncate } from "./dom.js";
 
-const TABS = ["paths", "node", "finops"];
+const TABS = ["paths", "node", "finops", "diff"];
 
 const REMEDIATION_FIELDS = {
   terraform: { field: "remediation_terraform", label: "Terraform HCL" },

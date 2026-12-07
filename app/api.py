@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from app.engine.analyzer import analyze_payload
 from app.engine.diff import diff_analyses
 from app.engine.hybrid import analyze_hybrid
-from app.engine.scenarios import UnknownScenarioError, analyze_scenario, list_scenarios
+from app.engine.scenarios import (
+    UnknownScenarioError,
+    analyze_scenario,
+    list_scenarios,
+    load_pr_sample,
+)
 from app.schemas import (
     AnalysisResult,
     AnalyzeRequest,
@@ -15,6 +20,7 @@ from app.schemas import (
     DemoScenarioSummary,
     DiffRequest,
     DiffResponse,
+    DiffSample,
     HybridAnalyzeRequest,
     RequestFormat,
     SnapshotDetail,
@@ -166,6 +172,12 @@ def _diff_inline(request: DiffRequest) -> DiffResponse:
         head=head,
         diff=diff_analyses(base, head),
     )
+
+
+@router.get("/diff/sample", response_model=DiffSample)
+def get_diff_sample() -> DiffSample:
+    """Built-in Before/After PR payload pair for a 1-click cockpit diff."""
+    return load_pr_sample()
 
 
 @router.post("/diff", response_model=DiffResponse)

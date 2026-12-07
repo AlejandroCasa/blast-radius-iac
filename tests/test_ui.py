@@ -1,6 +1,9 @@
 """UI contract tests for the interactive blast-radius SVG cockpit shell."""
 
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,8 +36,11 @@ JS_MODULES: tuple[str, ...] = (
     "/static/js/graph.js",
     "/static/js/inspector.js",
     "/static/js/export.js",
+    "/static/js/diff.js",
     "/static/js/app.js",
 )
+
+STATIC_JS_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
 STATIC_ASSETS: tuple[str, ...] = CSS_ASSETS + JS_MODULES
 
@@ -85,7 +91,7 @@ def test_cockpit_renders_graph_stage_toolbar_and_legend() -> None:
 def test_cockpit_renders_inspector_tabs_and_remediation() -> None:
     html = _cockpit_html()
     assert 'role="tablist"' in html
-    for tab in ("paths", "node", "finops"):
+    for tab in ("paths", "node", "finops", "diff"):
         assert f'id="tab-{tab}"' in html
         assert f'id="panel-{tab}"' in html
     for fmt in ("terraform", "rego", "k8s"):
@@ -100,8 +106,55 @@ def test_cockpit_renders_custom_analyze_modal() -> None:
     assert 'id="analyze-payload"' in html
     assert 'id="analyze-name"' in html
     assert 'id="analyze-error"' in html
-    for option in ("auto", "terraform_json", "kubernetes_yaml"):
+    assert 'id="analyze-save-snapshot"' in html
+    for option in (
+        "auto",
+        "terraform_json",
+        "terraform_hcl",
+        "kubernetes_yaml",
+        "hybrid",
+    ):
         assert f'value="{option}"' in html
+    assert "Terraform HCL (.tf)" in html
+    assert "Hybrid JSON envelope" in html
+
+
+def test_cockpit_renders_compare_pr_button_banner_and_tab() -> None:
+    html = _cockpit_html()
+    assert re.search(r'id="btn-compare"[^>]*aria-haspopup="dialog"', html)
+    assert re.search(r'id="diff-banner"[^>]*\shidden', html)
+    for hook in ("diff-banner-body", "btn-exit-diff", "diff-detail"):
+        assert f'id="{hook}"' in html
+    assert re.search(r'id="tab-diff"[^>]*aria-controls="panel-diff"', html)
+    assert re.search(r'id="panel-diff"[^>]*\shidden', html)
+    for legend in ("Closed Attack Path", "New Attack Path", "Added / Removed Resource"):
+        assert legend in html
+
+
+def test_cockpit_renders_diff_modal() -> None:
+    html = _cockpit_html()
+    assert '<dialog class="modal modal-wide" id="diff-modal"' in html
+    assert 'aria-labelledby="diff-title"' in html
+    for hook in (
+        "diff-form",
+        "btn-diff-sample",
+        "btn-diff-close",
+        "btn-diff-cancel",
+        "btn-diff-submit",
+        "diff-inline-fields",
+        "diff-snapshot-fields",
+        "diff-base-snapshot",
+        "diff-head-snapshot",
+    ):
+        assert f'id="{hook}"' in html
+    for side in ("base", "head"):
+        for field in ("format", "name", "payload"):
+            assert f'id="diff-{side}-{field}"' in html
+    assert re.search(r'id="diff-error"[^>]*role="alert"[^>]*hidden', html)
+    for mode in ("inline", "snapshots"):
+        assert f'data-diff-mode="{mode}"' in html
+    assert html.count('value="terraform_hcl"') == 3
+    assert html.count('value="hybrid"') == 3
 
 
 def test_cockpit_loads_module_entrypoint_without_inline_scripts() -> None:
@@ -155,15 +208,133 @@ def test_js_modules_served_as_javascript(asset: str) -> None:
 
 def test_app_module_wires_cockpit_modules() -> None:
     source = client.get("/static/js/app.js").text
-    modules = ("./api.js", "./dom.js", "./graph.js", "./inspector.js", "./export.js")
+    modules = (
+        "./api.js",
+        "./dom.js",
+        "./graph.js",
+        "./inspector.js",
+        "./export.js",
+        "./diff.js",
+    )
     for module in modules:
         assert f'from "{module}"' in source
+    for hook in (
+        "btn-compare",
+        "diff-modal",
+        "btn-exit-diff",
+        "btn-diff-sample",
+        "analyze-save-snapshot",
+        "diff-error",
+    ):
+        assert f'"{hook}"' in source
+    assert "Escape" in source
 
 
 def test_api_module_targets_versioned_endpoints() -> None:
     source = client.get("/static/js/api.js").text
-    for endpoint in ("/health", "/api/v1/scenarios", "/api/v1/analyze", "/simulate/"):
+    for endpoint in (
+        "/health",
+        "/api/v1/scenarios",
+        "/api/v1/analyze",
+        "/simulate/",
+        "/api/v1/snapshots",
+        "/api/v1/diff",
+        "/api/v1/diff/sample",
+    ):
         assert endpoint in source
+    for helper in (
+        "fetchSnapshots",
+        "createSnapshot",
+        "diffSnapshots",
+        "diffPayloads",
+        "fetchDiffSample",
+    ):
+        assert f"export function {helper}" in source
+
+
+def test_diff_module_builds_merged_graph_and_panels() -> None:
+    source = client.get("/static/js/diff.js").text
+    assert "export function buildMergedDiffGraph" in source
+    assert "export function renderDiffBanner" in source
+    assert "export function renderDiffPanel" in source
+    for state in ('"added"', '"removed"', '"changed"', '"unchanged"'):
+        assert state in source
+    for section in (
+        "Newly Introduced Attack Paths",
+        "Resolved / Closed Attack Paths",
+        "Persisting Attack Paths",
+        "Node Deltas",
+    ):
+        assert section in source
+    assert 'from "./dom.js"' in source
+
+
+def test_inspector_module_roves_across_four_tabs() -> None:
+    source = client.get("/static/js/inspector.js").text
+    assert 'const TABS = ["paths", "node", "finops", "diff"];' in source
+
+
+def test_graph_module_supports_pr_diff_highlights() -> None:
+    source = client.get("/static/js/graph.js").text
+    for marker in ("br-arrow-resolved", "br-arrow-introduced", "#22c55e"):
+        assert marker in source
+    for diff_class in (
+        "diff-resolved",
+        "diff-introduced",
+        "diff-persisting",
+        "diff-${",
+    ):
+        assert diff_class in source
+    for state in ('"added"', '"removed"', '"changed"'):
+        assert state in source
+    assert "diffPath" in source
+    assert "highlight({ path = null, blast = null" in source
+
+
+def test_css_defines_green_diff_tokens_and_scoped_graph_rules() -> None:
+    tokens = client.get("/static/css/tokens.css").text
+    assert "--signal-green: #22c55e;" in tokens
+    assert "--signal-green-soft: rgba(34, 197, 94, 0.16);" in tokens
+    assert "--signal-coral: #ff3366;" in tokens
+    cockpit = client.get("/static/css/cockpit.css").text
+    for selector in (
+        ".graph-svg .node.diff-added",
+        ".graph-svg .node.diff-removed",
+        ".graph-svg .node.diff-changed",
+        ".graph-svg .edge.diff-resolved",
+        ".graph-svg .edge.diff-introduced",
+        ".graph-svg .edge.diff-persisting",
+        ".diff-banner",
+        ".diff-verdict.is-improved",
+        ".diff-verdict.is-regressed",
+        ".diff-verdict.is-unchanged",
+    ):
+        assert selector in cockpit
+    assert "url(#br-arrow-resolved)" in cockpit
+    assert "url(#br-arrow-introduced)" in cockpit
+
+
+def test_js_module_set_matches_static_directory() -> None:
+    on_disk = {f"/static/js/{path.name}" for path in STATIC_JS_DIR.glob("*.js")}
+    assert on_disk == set(JS_MODULES)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+@pytest.mark.parametrize("asset", JS_MODULES)
+def test_js_module_syntax_is_valid(asset: str, tmp_path: Path) -> None:
+    """Parse every ES module with Node (``.mjs`` forces module semantics)."""
+    node = shutil.which("node")
+    assert node is not None
+    module = tmp_path / f"{Path(asset).stem}.mjs"
+    module.write_text((STATIC_JS_DIR / Path(asset).name).read_text("utf-8"), "utf-8")
+    completed = subprocess.run(  # noqa: S603 - fixed argv, local file
+        [node, "--check", str(module)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_graph_module_defines_security_bands_and_highlights() -> None:

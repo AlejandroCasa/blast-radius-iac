@@ -1,0 +1,203 @@
+# Pull-request head for the "reporting" stack (synthetic demo).
+# Hardening: Service demoted to ClusterIP, privileged flag dropped, replicas
+# right-sized, and the cluster-admin ClusterRoleBinding replaced with a
+# namespaced read-only Role. Regression: a new public "billing-export"
+# LoadBalancer fronts a workload whose ServiceAccount can read every Secret.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: reporting-public
+  namespace: reporting
+  annotations:
+    kubernetes.io/ingress.class: nginx
+spec:
+  rules:
+    - host: reports.acme.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: reporting-api
+                port:
+                  number: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting-api
+  namespace: reporting
+spec:
+  type: ClusterIP
+  selector:
+    app: reporting-api
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-api
+  namespace: reporting
+  labels:
+    app: reporting-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: reporting-api
+  template:
+    metadata:
+      labels:
+        app: reporting-api
+    spec:
+      serviceAccountName: reporting-sa
+      containers:
+        - name: api
+          image: registry.acme.example/reporting-api:2.15.0
+          ports:
+            - containerPort: 8080
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+          env:
+            - name: REPORT_CACHE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: reporting-cache-token
+                  key: token
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reporting-sa
+  namespace: reporting
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reporting-config-reader
+  namespace: reporting
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reporting-sa-config-reader
+  namespace: reporting
+subjects:
+  - kind: ServiceAccount
+    name: reporting-sa
+    namespace: reporting
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reporting-config-reader
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-export
+  namespace: billing
+spec:
+  type: LoadBalancer
+  selector:
+    app: billing-export
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-export
+  namespace: billing
+  labels:
+    app: billing-export
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: billing-export
+  template:
+    metadata:
+      labels:
+        app: billing-export
+    spec:
+      serviceAccountName: billing-export-sa
+      containers:
+        - name: exporter
+          image: registry.acme.example/billing-export:0.9.1
+          ports:
+            - containerPort: 8443
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: billing-export-sa
+  namespace: billing
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: secret-reader
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: billing-export-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: billing-export-sa
+    namespace: billing
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: secret-reader
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: reporting-cache-token
+  namespace: reporting
+type: Opaque
+stringData:
+  token: demo-placeholder
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: orders-db-credentials
+  namespace: production
+type: Opaque
+stringData:
+  username: orders_app
+  password: demo-placeholder-not-a-real-secret
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: production
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

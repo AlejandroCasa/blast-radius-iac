@@ -36,6 +36,10 @@
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h6.5L13 6v7.5H3z M9.5 2.5V6H13 M5.5 9h5 M5.5 11.5h3.5" /></svg>
           Analyze Custom IaC
         </button>
+        <button type="button" class="btn btn-compare" id="btn-compare" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.5" /><circle cx="4" cy="12.5" r="1.5" /><circle cx="12" cy="12.5" r="1.5" /><path d="M4 5v6 M12 11V7.5A2.5 2.5 0 0 0 9.5 5H7 M8.5 3.5 7 5l1.5 1.5" /></svg>
+          Compare PR
+        </button>
         <button type="button" class="btn" id="btn-export-svg">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8 M4.5 7.5 8 11l3.5-3.5 M3 13.5h10" /></svg>
           Export SVG
@@ -102,6 +106,18 @@
           </div>
         </header>
 
+        <section class="diff-banner" id="diff-banner" aria-label="Monthly FinOps and blast-radius PR diff" aria-live="polite" hidden>
+          <div class="diff-banner-intro">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.5" /><circle cx="4" cy="12.5" r="1.5" /><circle cx="12" cy="12.5" r="1.5" /><path d="M4 5v6 M12 11V7.5A2.5 2.5 0 0 0 9.5 5H7" /></svg>
+            <span class="eyebrow">PR BLAST DIFF / MONTHLY FINOPS</span>
+          </div>
+          <div class="diff-banner-body" id="diff-banner-body"></div>
+          <button type="button" class="btn btn-small" id="btn-exit-diff">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
+            Exit Diff
+          </button>
+        </section>
+
         <div class="graph-canvas" id="graph-canvas" aria-label="Interactive blast-radius graph">
           <p class="graph-empty" id="graph-empty">Select a scenario or paste a plan to render the blast-radius graph.</p>
         </div>
@@ -111,6 +127,9 @@
           <span class="legend-item"><span class="swatch swatch-attack" aria-hidden="true"></span>Critical Attack Vector</span>
           <span class="legend-item"><span class="swatch swatch-blast" aria-hidden="true"></span>Blast Impact</span>
           <span class="legend-item"><span class="swatch swatch-internal" aria-hidden="true"></span>Internal</span>
+          <span class="legend-item legend-diff" hidden><span class="swatch swatch-resolved" aria-hidden="true"></span>Closed Attack Path</span>
+          <span class="legend-item legend-diff" hidden><span class="swatch swatch-introduced" aria-hidden="true"></span>New Attack Path</span>
+          <span class="legend-item legend-diff" hidden><span class="swatch swatch-added" aria-hidden="true"></span><span class="swatch swatch-removed" aria-hidden="true"></span>Added / Removed Resource</span>
           <span class="legend-hint">Click any node to simulate compromise. Drag to pan, scroll to zoom.</span>
         </footer>
       </section>
@@ -120,6 +139,7 @@
           <button type="button" role="tab" class="tab" id="tab-paths" aria-controls="panel-paths" aria-selected="true">Attack Paths</button>
           <button type="button" role="tab" class="tab" id="tab-node" aria-controls="panel-node" aria-selected="false" tabindex="-1">Node Impact</button>
           <button type="button" role="tab" class="tab" id="tab-finops" aria-controls="panel-finops" aria-selected="false" tabindex="-1">FinOps</button>
+          <button type="button" role="tab" class="tab" id="tab-diff" aria-controls="panel-diff" aria-selected="false" tabindex="-1">PR Diff</button>
         </div>
 
         <section class="panel" role="tabpanel" id="panel-paths" aria-labelledby="tab-paths">
@@ -152,6 +172,12 @@
             <p class="empty-state">No cost model loaded.</p>
           </div>
         </section>
+
+        <section class="panel" role="tabpanel" id="panel-diff" aria-labelledby="tab-diff" hidden>
+          <div id="diff-detail" class="diff-detail">
+            <p class="empty-state">Use Compare PR to diff a Before / After revision and inspect introduced, resolved, and persisting attack paths.</p>
+          </div>
+        </section>
       </aside>
     </main>
   </div>
@@ -177,7 +203,9 @@
           <select id="analyze-format" name="format">
             <option value="auto" selected>Auto-detect</option>
             <option value="terraform_json">Terraform plan JSON</option>
+            <option value="terraform_hcl">Terraform HCL (.tf)</option>
             <option value="kubernetes_yaml">Kubernetes YAML</option>
+            <option value="hybrid">Hybrid JSON envelope</option>
           </select>
         </label>
         <label class="field field-grow">
@@ -189,10 +217,110 @@
         <span class="field-label">Payload</span>
         <textarea id="analyze-payload" name="payload" rows="14" spellcheck="false" placeholder='{"format_version": "1.2", "planned_values": { ... }}' required></textarea>
       </label>
+      <label class="check-field">
+        <input type="checkbox" id="analyze-save-snapshot" name="save_snapshot" />
+        <span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.5l4.5-5" /></svg></span>
+        <span>Save as snapshot for PR comparison</span>
+      </label>
       <p class="form-error" id="analyze-error" role="alert" hidden></p>
       <footer class="modal-footer">
         <button type="button" class="btn" id="btn-analyze-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary" id="btn-analyze-submit">Run Blast-Radius Analysis</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal-wide" id="diff-modal" aria-labelledby="diff-title">
+    <form class="modal-form" id="diff-form" method="dialog" novalidate>
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow">PULL REQUEST COMPARATOR</span>
+          <h2 class="modal-title" id="diff-title">Compare PR: Before / After Blast Radius</h2>
+        </div>
+        <button type="button" class="tool" id="btn-diff-close" aria-label="Close dialog">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
+        </button>
+      </header>
+      <p class="modal-copy">
+        Diff a base revision against a pull-request head. Resolved attack paths light up green,
+        newly introduced paths red, alongside the monthly FinOps delta. Runs 100% locally.
+      </p>
+      <div class="diff-modal-bar">
+        <div class="segmented" role="group" aria-label="Comparison source">
+          <button type="button" class="segment" data-diff-mode="inline" aria-pressed="true">Inline Before / After</button>
+          <button type="button" class="segment" data-diff-mode="snapshots" aria-pressed="false">Saved Snapshots</button>
+        </div>
+        <button type="button" class="btn btn-small" id="btn-diff-sample">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h6.5L13 6v7.5H3z M9.5 2.5V6H13 M8 8v4 M6 10l2 2 2-2" /></svg>
+          Load Sample PR
+        </button>
+      </div>
+
+      <div class="diff-inline" id="diff-inline-fields">
+        <fieldset class="diff-side is-base">
+          <legend class="diff-side-legend">BASE / BEFORE</legend>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Format</span>
+              <select id="diff-base-format" name="base_format">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="terraform_json">Terraform plan JSON</option>
+                <option value="terraform_hcl">Terraform HCL (.tf)</option>
+                <option value="kubernetes_yaml">Kubernetes YAML</option>
+                <option value="hybrid">Hybrid JSON envelope</option>
+              </select>
+            </label>
+            <label class="field field-grow">
+              <span class="field-label">Name</span>
+              <input id="diff-base-name" name="base_name" type="text" maxlength="120" value="main" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Base payload</span>
+            <textarea id="diff-base-payload" name="base_payload" rows="12" spellcheck="false" placeholder="Base revision: plan JSON, HCL, or YAML"></textarea>
+          </label>
+        </fieldset>
+        <fieldset class="diff-side is-head">
+          <legend class="diff-side-legend">HEAD / AFTER</legend>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Format</span>
+              <select id="diff-head-format" name="head_format">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="terraform_json">Terraform plan JSON</option>
+                <option value="terraform_hcl">Terraform HCL (.tf)</option>
+                <option value="kubernetes_yaml">Kubernetes YAML</option>
+                <option value="hybrid">Hybrid JSON envelope</option>
+              </select>
+            </label>
+            <label class="field field-grow">
+              <span class="field-label">Name</span>
+              <input id="diff-head-name" name="head_name" type="text" maxlength="120" value="pull-request" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Head payload</span>
+            <textarea id="diff-head-payload" name="head_payload" rows="12" spellcheck="false" placeholder="Pull-request revision: plan JSON, HCL, or YAML"></textarea>
+          </label>
+        </fieldset>
+      </div>
+
+      <div class="diff-snapshots" id="diff-snapshot-fields" hidden>
+        <label class="field">
+          <span class="field-label">Base snapshot</span>
+          <select id="diff-base-snapshot" name="base_snapshot_id"></select>
+        </label>
+        <label class="field">
+          <span class="field-label">Head snapshot</span>
+          <select id="diff-head-snapshot" name="head_snapshot_id"></select>
+        </label>
+        <p class="modal-copy diff-snapshot-hint" id="diff-snapshot-hint">Loading saved snapshots.</p>
+      </div>
+
+      <p class="form-error" id="diff-error" role="alert" hidden></p>
+      <footer class="modal-footer">
+        <button type="button" class="btn" id="btn-diff-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="btn-diff-submit">Run PR Blast Diff</button>
       </footer>
     </form>
   </dialog>

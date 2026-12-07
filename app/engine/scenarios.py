@@ -9,7 +9,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.engine.analyzer import analyze_payload
-from app.schemas import AnalysisResult, DemoScenarioSummary, RequestFormat
+from app.schemas import (
+    AnalysisResult,
+    DemoScenarioSummary,
+    DiffSample,
+    RequestFormat,
+)
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -113,3 +118,27 @@ def summarize(scenario: Scenario) -> DemoScenarioSummary:
 def list_scenarios() -> list[DemoScenarioSummary]:
     """Catalog of all built-in scenarios in a stable order."""
     return [summarize(scenario) for scenario in SCENARIOS]
+
+
+PR_SAMPLE_SCENARIO_ID = "exposed-k8s-pod-cluster-admin"
+PR_SAMPLE_HEAD_FIXTURE = "exposed_k8s_pod_cluster_admin.pr_head.yaml"
+
+
+def load_pr_sample() -> DiffSample:
+    """Built-in Before/After PR pair: closes cluster-admin, opens secret-reader."""
+    base = get_scenario(PR_SAMPLE_SCENARIO_ID)
+    head_payload = (FIXTURES_DIR / PR_SAMPLE_HEAD_FIXTURE).read_text(encoding="utf-8")
+    return DiffSample(
+        title="PR #482: harden reporting-api, add billing-export",
+        description=(
+            "Replaces the reporting-api cluster-admin binding with a namespaced "
+            "read-only Role and drops the public LoadBalancer, but ships a new "
+            "public billing-export workload bound to a cluster-wide secret-reader."
+        ),
+        base_name="main",
+        head_name="pr-482-billing-export",
+        base_format=base.format,
+        head_format="kubernetes_yaml",
+        base_payload=load_payload(base),
+        head_payload=head_payload,
+    )
