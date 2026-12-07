@@ -29,7 +29,13 @@ make install
 make dev
 ```
 
-Open `http://127.0.0.1:8080` to access the cockpit, or verify health at `GET /health`.
+Open `http://127.0.0.1:8080` to access the cockpit (including the Before/After **Compare PR** diff view), or verify health at `GET /health`.
+
+Run the zero-server CLI gate and export SARIF 2.1.0 locally or in CI:
+
+```bash
+uv run blast-radius check path/to/plan.json --max-blast-score 70 --fail-on-critical-path --sarif blast-radius.sarif
+```
 
 ## Configuration
 

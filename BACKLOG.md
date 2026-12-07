@@ -8,20 +8,20 @@
 - [x] `ui/interactive-blast-graph-cockpit`: Taste-driven editorial interactive SVG/Canvas graph cockpit (`app/templates/index.html` + native ES Modules) with zero-emoji iconography, node click blast-radius highlight, critical attack-path overlay, FinOps cost impact drawer, remediation diff preview (Terraform / OPA Rego / `NetworkPolicy`), and 1-click SVG/PNG export for technical reviews.
 
 ### P1 — Deferred & Consolidated into W50
-- [ ] `persistence/sqlite-snapshot-diff`: Consolidated into `W50` (`engine/sqlite-wal-and-graph-diff`).
+- [x] `persistence/sqlite-snapshot-diff`: Consolidated into `W50` (`engine/sqlite-wal-and-graph-diff`, `feat/w50-p0-sprint`, `d95938e`, `2026-12-07`).
 - [ ] `remediation/opa-rego-exporter`: Consolidated into `W50` (`policy/declarative-catalog-and-verified-rego`).
 
 ## Sprint 2026-W50 (Engine Depth, CI/MCP Integration & Visual Product)
 
 ### Technical Objectives (5)
-- [ ] `engine/sqlite-wal-and-graph-diff`: Implement SQLite WAL snapshot persistence (`app/store.py`, SHA-256 payload indexing) and structural graph diffing (`base` vs `head`) computing added/removed nodes, new/resolved attack paths, blast-radius delta, and FinOps cost delta.
-- [ ] `engine/hybrid-irsa-linker-and-hcl2`: Implement cross-layer `hybrid` graph linking between Kubernetes (`ServiceAccount` IRSA/Workload Identity annotations, `Pod`) and Terraform AWS IAM roles, plus lightweight HCL2 (`.tf`) parsing fallback when `terraform show -json` is unavailable.
-- [ ] `cli/deterministic-check-and-sarif`: Expose a zero-server `blast-radius check` CLI entrypoint in `pyproject.toml` with configurable CI gates (`--max-blast-score`, `--fail-on-critical-path`, `--max-finops-delta`) and SARIF 2.1.0 output for GitHub Code Scanning.
+- [x] `engine/sqlite-wal-and-graph-diff`: Implement SQLite WAL snapshot persistence (`app/store.py`, SHA-256 payload indexing) and structural graph diffing (`base` vs `head`) computing added/removed nodes, new/resolved attack paths, blast-radius delta, and FinOps cost delta. (`feat/w50-p0-sprint`, `d95938e`, `2026-12-07`)
+- [x] `engine/hybrid-irsa-linker-and-hcl2`: Implement cross-layer `hybrid` graph linking between Kubernetes (`ServiceAccount` IRSA/Workload Identity annotations, `Pod`) and Terraform AWS IAM roles, plus lightweight HCL2 (`.tf`) parsing fallback when `terraform show -json` is unavailable. (`feat/w50-p0-sprint`, `5f7bcc1`, `2026-12-07`)
+- [x] `cli/deterministic-check-and-sarif`: Expose a zero-server `blast-radius check` CLI entrypoint in `pyproject.toml` with configurable CI gates (`--max-blast-score`, `--fail-on-critical-path`, `--max-finops-delta`) and SARIF 2.1.0 output for GitHub Code Scanning. (`feat/w50-p0-sprint`, `76b1636`, `2026-12-07`)
 - [ ] `policy/declarative-catalog-and-verified-rego`: Externalize attack-path heuristics, FinOps pricing tables, and remediation templates into versioned YAML catalogs, and export deterministic OPA/Rego Conftest policies validated in tests (`opa check` / `conftest`).
 - [ ] `mcp/embedded-readonly-server`: Expose deterministic read-only MCP tools (`analyze_iac`, `simulate_compromise`, `diff_plans`, `export_rego`) over `stdio` / Streamable HTTP reusing `app/engine` and Pydantic v2 contracts (`$0/mes`, offline).
 
 ### Product & UX Objectives (5)
-- [ ] `ui/pr-blast-diff-comparator`: Visual Before/After PR comparator in the cockpit highlighting closed attack paths (green), newly introduced paths (red), and monthly FinOps delta banner.
+- [x] `ui/pr-blast-diff-comparator`: Visual Before/After PR comparator in the cockpit highlighting closed attack paths (green), newly introduced paths (red), and monthly FinOps delta banner. (`feat/w50-p0-sprint`, `9cb62ca`, `2026-12-07`)
 - [ ] `ui/interactive-what-if-remediation`: Live "What-If" remediation toggles in the inspector (e.g., restrict `0.0.0.0/0`, scope `iam:*`, attach `NetworkPolicy`) that recalculate `blast_radius_score` and FinOps savings in real time.
 - [ ] `ui/cross-layer-identity-pivot-view`: Unified visualization of cross-layer attack chains (`Ingress -> Pod -> ServiceAccount/IRSA -> AWS IAM -> RDS/S3`) highlighting the exact identity pivot node.
 - [ ] `export/pr-security-finops-brief`: 1-click and API export of an executive Markdown + embedded SVG brief ready for Pull Requests (risk summary, critical paths table, top cost drivers, collapsible HCL/Rego patches).
@@ -32,3 +32,7 @@
 ### Plugin, Skill & Ecosystem Refinements
 - [ ] `plugin/marketplace-skill-and-mcp-bundle`: Package `plugins/blast-radius-iac/` mirroring `plugins/aegis-mcp/` (`plugin.json`, `mcp_config.json`, `skills/blast-radius-iac/SKILL.md`, `rules/AGENTS.md`, `examples/policies/`, `assets/logo.svg`) as a publishable pre-deploy IaC & FinOps guardrail companion to `aegis-mcp`.
 - [ ] `plugin/aegis-mcp-companion-hardening`: Refine skill workflows, policy templates, and end-to-end Aegis-MCP + BlastRadius-IaC integration improvements identified during W50 execution.
+
+### Discovered SecOps / Maintenance Debt (L2 Parity)
+- [ ] `ci/pin-workflow-actions-and-semgrepignore`: Pin GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`) to commit SHAs with `persist-credentials: false` (`zizmor` findings in `.github/workflows/ci.yml`), and add `.semgrepignore` scoping out intentionally vulnerable demo fixtures in `app/engine/fixtures/`.
+- [ ] `ui/playwright-browser-diff-smoke`: Manually/automatically click through Compare PR -> Load Sample PR, path highlight switching, and SVG/PNG 2x export in a real headless browser.
