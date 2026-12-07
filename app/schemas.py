@@ -1,5 +1,6 @@
 """Typed Pydantic v2 contracts for the BlastRadius-IaC engine and REST API."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -142,3 +143,117 @@ class DemoScenarioSummary(BaseModel):
     blast_radius_score: int = Field(ge=0, le=100)
     monthly_cost_usd: float
     attack_path_count: int = Field(ge=0)
+
+
+# --------------------------------------------------------------------------- #
+# Snapshots (SQLite WAL persistence)
+# --------------------------------------------------------------------------- #
+
+DiffStatus = Literal["improved", "regressed", "unchanged"]
+DiffMode = Literal["snapshots", "inline"]
+
+
+class SnapshotSummary(BaseModel):
+    """Listing entry for a persisted analysis snapshot."""
+
+    id: str
+    payload_sha256: str = Field(min_length=64, max_length=64)
+    scenario_name: str
+    source_format: SourceFormat
+    blast_radius_score: int = Field(ge=0, le=100)
+    monthly_cost_usd: float
+    attack_path_count: int = Field(ge=0)
+    created_at: datetime
+
+
+class SnapshotDetail(SnapshotSummary):
+    """A persisted snapshot including its full analysis result."""
+
+    result: AnalysisResult
+
+
+# --------------------------------------------------------------------------- #
+# Structural graph diff
+# --------------------------------------------------------------------------- #
+
+
+class NodeChange(BaseModel):
+    """A node present in both graphs whose risk, exposure, or cost changed."""
+
+    id: str
+    label: str
+    changed_fields: list[str]
+    base_risk_score: int
+    head_risk_score: int
+    base_exposure: Exposure
+    head_exposure: Exposure
+    base_monthly_cost_usd: float
+    head_monthly_cost_usd: float
+
+
+class GraphDiffResult(BaseModel):
+    """Deterministic structural, attack-path, and FinOps delta (head - base)."""
+
+    added_nodes: list[GraphNode]
+    removed_nodes: list[GraphNode]
+    changed_nodes: list[NodeChange]
+    added_edges: list[GraphEdge]
+    removed_edges: list[GraphEdge]
+    new_attack_paths: list[AttackPath]
+    resolved_attack_paths: list[AttackPath]
+    persisting_attack_paths: list[AttackPath]
+    base_blast_score: int
+    head_blast_score: int
+    blast_radius_delta: int
+    base_monthly_cost_usd: float
+    head_monthly_cost_usd: float
+    finops_delta_usd: float
+    base_potential_savings_usd: float
+    head_potential_savings_usd: float
+    potential_savings_delta_usd: float
+    status: DiffStatus
+
+
+class DiffRequest(BaseModel):
+    """Diff two persisted snapshots by id, or two inline payloads.
+
+    Exactly one mode must be supplied: ``base_snapshot_id`` + ``head_snapshot_id``
+    or ``base_payload`` + ``head_payload``. Mode resolution is performed by
+    :meth:`mode` so the API can answer ambiguous requests with ``400``.
+    """
+
+    base_snapshot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    head_snapshot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    base_payload: str | None = Field(default=None, max_length=MAX_PAYLOAD_CHARS)
+    head_payload: str | None = Field(default=None, max_length=MAX_PAYLOAD_CHARS)
+    base_format: RequestFormat = "auto"
+    head_format: RequestFormat = "auto"
+    base_name: str = Field(default="base", min_length=1, max_length=120)
+    head_name: str = Field(default="head", min_length=1, max_length=120)
+
+    def mode(self) -> DiffMode:
+        """Resolve the request mode or raise ``ValueError`` if ambiguous."""
+        ids = (self.base_snapshot_id, self.head_snapshot_id)
+        payloads = (self.base_payload, self.head_payload)
+        has_ids = any(value is not None for value in ids)
+        has_payloads = any(value is not None for value in payloads)
+        if has_ids and has_payloads:
+            raise ValueError("supply either snapshot ids or inline payloads, not both")
+        if has_ids and None not in ids:
+            return "snapshots"
+        if has_payloads and None not in payloads:
+            return "inline"
+        raise ValueError(
+            "supply both base_snapshot_id and head_snapshot_id, "
+            "or both base_payload and head_payload"
+        )
+
+
+class DiffResponse(BaseModel):
+    """Both analyses plus their deterministic structural diff."""
+
+    base_snapshot_id: str | None
+    head_snapshot_id: str | None
+    base: AnalysisResult
+    head: AnalysisResult
+    diff: GraphDiffResult

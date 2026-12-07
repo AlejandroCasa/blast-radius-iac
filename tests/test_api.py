@@ -1,11 +1,45 @@
-"""REST API tests for /api/v1 scenario, analyze, and simulate endpoints."""
+"""REST API tests for /api/v1 scenario, analyze, simulate, snapshot, diff."""
 
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.engine.scenarios import get_scenario, load_payload
 from app.main import app
+from app.store import SnapshotStore, get_snapshot_store
 
 client = TestClient(app)
+
+TF_ID = "multi-az-rds-nat-cost-spike"
+LAMBDA_ID = "public-s3-overprivileged-lambda"
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> Iterator[SnapshotStore]:
+    snapshot_store = SnapshotStore(tmp_path / "api.db")
+    snapshot_store.initialize()
+    app.dependency_overrides[get_snapshot_store] = lambda: snapshot_store
+    try:
+        yield snapshot_store
+    finally:
+        app.dependency_overrides.pop(get_snapshot_store, None)
+
+
+def _payload(scenario_id: str) -> str:
+    return load_payload(get_scenario(scenario_id))
+
+
+def _create(scenario_id: str, name: str = "snap") -> dict[str, Any]:
+    response = client.post(
+        "/api/v1/snapshots",
+        json={"payload": _payload(scenario_id), "scenario_name": name},
+    )
+    assert response.status_code == 201
+    body: dict[str, Any] = response.json()
+    return body
 
 
 def test_list_scenarios() -> None:
@@ -96,3 +130,144 @@ def test_simulate_unknown_scenario_or_node() -> None:
     missing = client.post(f"{base}/multi-az-rds-nat-cost-spike/simulate/aws_x.y")
     assert missing.status_code == 404
     assert "unknown node" in missing.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# Snapshots
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.usefixtures("store")
+def test_create_snapshot_persists_and_dedupes() -> None:
+    created = _create(TF_ID, "pr-7")
+    assert created["id"].startswith("snap-")
+    assert len(created["payload_sha256"]) == 64
+    assert created["scenario_name"] == "pr-7"
+    assert created["source_format"] == "terraform_json"
+    assert created["result"]["finops"]["total_monthly_cost_usd"] > 3000
+    duplicate = client.post(
+        "/api/v1/snapshots",
+        json={"payload": _payload(TF_ID), "scenario_name": "pr-8"},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == created["id"]
+    assert duplicate.json()["scenario_name"] == "pr-7"
+
+
+@pytest.mark.usefixtures("store")
+def test_create_snapshot_rejects_invalid_payloads() -> None:
+    assert client.post("/api/v1/snapshots", json={"payload": ""}).status_code == 422
+    broken = client.post("/api/v1/snapshots", json={"payload": "{not json"})
+    assert broken.status_code == 400
+    assert client.get("/api/v1/snapshots").json() == []
+
+
+@pytest.mark.usefixtures("store")
+def test_list_and_get_snapshots() -> None:
+    first = _create(TF_ID)
+    second = _create(LAMBDA_ID)
+    listed = client.get("/api/v1/snapshots").json()
+    assert [item["id"] for item in listed] == [second["id"], first["id"]]
+    assert "result" not in listed[0]
+    limited = client.get("/api/v1/snapshots", params={"limit": 1}).json()
+    assert [item["id"] for item in limited] == [second["id"]]
+    assert client.get("/api/v1/snapshots", params={"limit": 0}).status_code == 422
+    fetched = client.get(f"/api/v1/snapshots/{first['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json() == first
+
+
+@pytest.mark.usefixtures("store")
+def test_get_unknown_snapshot_returns_404() -> None:
+    response = client.get("/api/v1/snapshots/snap-missing")
+    assert response.status_code == 404
+    assert "unknown snapshot" in response.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# Diff
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.usefixtures("store")
+def test_diff_by_snapshot_ids() -> None:
+    base = _create(TF_ID)
+    head = _create(LAMBDA_ID)
+    response = client.post(
+        "/api/v1/diff",
+        json={"base_snapshot_id": base["id"], "head_snapshot_id": head["id"]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base_snapshot_id"] == base["id"]
+    assert body["head_snapshot_id"] == head["id"]
+    assert body["base"] == base["result"]
+    diff = body["diff"]
+    assert diff["blast_radius_delta"] == (
+        head["blast_radius_score"] - base["blast_radius_score"]
+    )
+    assert diff["finops_delta_usd"] == round(
+        head["monthly_cost_usd"] - base["monthly_cost_usd"], 2
+    )
+    assert len(diff["new_attack_paths"]) == head["attack_path_count"]
+    assert diff["status"] in {"improved", "regressed", "unchanged"}
+
+
+@pytest.mark.usefixtures("store")
+def test_diff_inline_payloads() -> None:
+    payload = _payload(LAMBDA_ID)
+    response = client.post(
+        "/api/v1/diff",
+        json={
+            "base_payload": payload,
+            "head_payload": payload,
+            "base_format": "terraform_json",
+            "base_name": "main",
+            "head_name": "pr-9",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base_snapshot_id"] is None
+    assert body["base"]["scenario_name"] == "main"
+    assert body["head"]["scenario_name"] == "pr-9"
+    assert body["diff"]["status"] == "unchanged"
+    assert body["diff"]["persisting_attack_paths"]
+
+
+@pytest.mark.usefixtures("store")
+def test_diff_unknown_snapshot_returns_404() -> None:
+    base = _create(TF_ID)
+    response = client.post(
+        "/api/v1/diff",
+        json={"base_snapshot_id": base["id"], "head_snapshot_id": "snap-missing"},
+    )
+    assert response.status_code == 404
+    assert "snap-missing" in response.json()["detail"]
+
+
+@pytest.mark.usefixtures("store")
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"base_snapshot_id": "snap-a"},
+        {"base_payload": "{}"},
+        {"base_snapshot_id": "snap-a", "head_payload": "{}"},
+        {"base_snapshot_id": "a", "head_snapshot_id": "b", "base_payload": "{}"},
+    ],
+)
+def test_diff_rejects_ambiguous_or_incomplete_requests(body: dict[str, str]) -> None:
+    response = client.post("/api/v1/diff", json=body)
+    assert response.status_code == 400
+    assert "supply" in response.json()["detail"]
+
+
+@pytest.mark.usefixtures("store")
+def test_diff_inline_invalid_payload_returns_400() -> None:
+    response = client.post(
+        "/api/v1/diff",
+        json={"base_payload": "{not json", "head_payload": _payload(TF_ID)},
+    )
+    assert response.status_code == 400
+    assert "invalid JSON" in response.json()["detail"]
