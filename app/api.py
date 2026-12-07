@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.engine.analyzer import analyze_payload
 from app.engine.diff import diff_analyses
+from app.engine.hybrid import analyze_hybrid
 from app.engine.scenarios import UnknownScenarioError, analyze_scenario, list_scenarios
 from app.schemas import (
     AnalysisResult,
@@ -14,6 +15,7 @@ from app.schemas import (
     DemoScenarioSummary,
     DiffRequest,
     DiffResponse,
+    HybridAnalyzeRequest,
     RequestFormat,
     SnapshotDetail,
     SnapshotSummary,
@@ -70,8 +72,24 @@ def get_scenario_analysis(scenario_id: str) -> AnalysisResult:
 
 @router.post("/analyze", response_model=AnalysisResult)
 def analyze(request: AnalyzeRequest) -> AnalysisResult:
-    """Analyze a user-supplied Terraform plan JSON or Kubernetes YAML payload."""
+    """Analyze Terraform plan JSON, HCL2, Kubernetes YAML, or a hybrid envelope."""
     return _analyze_or_400(request.payload, request.format, request.scenario_name)
+
+
+@router.post("/analyze/hybrid", response_model=AnalysisResult)
+def analyze_hybrid_stack(request: HybridAnalyzeRequest) -> AnalysisResult:
+    """Cross-layer analysis linking Kubernetes workload identity to cloud IAM."""
+    try:
+        return analyze_hybrid(
+            request.terraform_payload,
+            request.kubernetes_payload,
+            request.scenario_name,
+            request.terraform_format,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.post(

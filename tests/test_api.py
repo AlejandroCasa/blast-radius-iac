@@ -1,5 +1,6 @@
 """REST API tests for /api/v1 scenario, analyze, simulate, snapshot, diff."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -261,6 +262,126 @@ def test_diff_rejects_ambiguous_or_incomplete_requests(body: dict[str, str]) -> 
     response = client.post("/api/v1/diff", json=body)
     assert response.status_code == 400
     assert "supply" in response.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# HCL2 + hybrid
+# --------------------------------------------------------------------------- #
+
+FIXTURES = Path(__file__).parent / "fixtures"
+TF_HCL = (FIXTURES / "irsa_stack.tf").read_text(encoding="utf-8")
+K8S_YAML = (FIXTURES / "irsa_stack.yaml").read_text(encoding="utf-8")
+ORDERS_SA = "k8s:serviceaccount:prod:orders-api"
+
+
+def _envelope() -> str:
+    return json.dumps({"terraform": TF_HCL, "kubernetes": K8S_YAML})
+
+
+def test_analyze_hybrid_endpoint_links_layers() -> None:
+    response = client.post(
+        "/api/v1/analyze/hybrid",
+        json={"terraform_payload": TF_HCL, "kubernetes_payload": K8S_YAML},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_format"] == "hybrid"
+    assert body["scenario_name"] == "hybrid-stack"
+    irsa = [e for e in body["edges"] if e["label"] == "IRSA assumes IAM role"]
+    assert {(e["source"], e["target"]) for e in irsa} >= {
+        (ORDERS_SA, "aws_iam_role.orders_irsa")
+    }
+    assert any(
+        ORDERS_SA in path["nodes"] and "aws_iam_role.orders_irsa" in path["nodes"]
+        for path in body["attack_paths"]
+    )
+
+
+def test_analyze_hybrid_endpoint_accepts_json_plan_layer() -> None:
+    response = client.post(
+        "/api/v1/analyze/hybrid",
+        json={
+            "terraform_payload": _payload(LAMBDA_ID),
+            "kubernetes_payload": K8S_YAML,
+            "terraform_format": "terraform_json",
+            "scenario_name": "pr-42",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["scenario_name"] == "pr-42"
+
+
+def test_analyze_hybrid_endpoint_rejects_invalid_input() -> None:
+    url = "/api/v1/analyze/hybrid"
+    missing = client.post(url, json={"terraform_payload": TF_HCL})
+    assert missing.status_code == 422
+    bad_format = client.post(
+        url,
+        json={
+            "terraform_payload": TF_HCL,
+            "kubernetes_payload": K8S_YAML,
+            "terraform_format": "hcl",
+        },
+    )
+    assert bad_format.status_code == 422
+    broken = client.post(
+        url,
+        json={"terraform_payload": 'resource "a" {', "kubernetes_payload": K8S_YAML},
+    )
+    assert broken.status_code == 400
+    assert "HCL syntax error" in broken.json()["detail"]
+
+
+def test_analyze_auto_detects_hcl_and_hybrid_envelope() -> None:
+    hcl = client.post("/api/v1/analyze", json={"payload": TF_HCL})
+    assert hcl.status_code == 200
+    assert hcl.json()["source_format"] == "terraform_hcl"
+    explicit = client.post(
+        "/api/v1/analyze", json={"payload": TF_HCL, "format": "terraform_hcl"}
+    )
+    assert explicit.json() == hcl.json()
+    hybrid = client.post("/api/v1/analyze", json={"payload": _envelope()})
+    assert hybrid.status_code == 200
+    assert hybrid.json()["source_format"] == "hybrid"
+    invalid = client.post(
+        "/api/v1/analyze", json={"payload": '{"a": 1}', "format": "hybrid"}
+    )
+    assert invalid.status_code == 400
+
+
+@pytest.mark.usefixtures("store")
+def test_hybrid_and_hcl_snapshots_diff() -> None:
+    base = client.post(
+        "/api/v1/snapshots", json={"payload": TF_HCL, "scenario_name": "tf-only"}
+    )
+    head = client.post(
+        "/api/v1/snapshots", json={"payload": _envelope(), "scenario_name": "hybrid"}
+    )
+    assert base.status_code == head.status_code == 201
+    assert base.json()["source_format"] == "terraform_hcl"
+    assert head.json()["source_format"] == "hybrid"
+    response = client.post(
+        "/api/v1/diff",
+        json={
+            "base_snapshot_id": base.json()["id"],
+            "head_snapshot_id": head.json()["id"],
+        },
+    )
+    assert response.status_code == 200
+    diff = response.json()["diff"]
+    added_edges = {(e["source"], e["target"]) for e in diff["added_edges"]}
+    assert (ORDERS_SA, "aws_iam_role.orders_irsa") in added_edges
+    assert diff["new_attack_paths"]
+    inline = client.post(
+        "/api/v1/diff",
+        json={
+            "base_payload": TF_HCL,
+            "head_payload": _envelope(),
+            "head_format": "hybrid",
+        },
+    )
+    assert inline.status_code == 200
+    assert inline.json()["diff"] == diff
 
 
 @pytest.mark.usefixtures("store")

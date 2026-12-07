@@ -31,8 +31,11 @@ Relation = Literal[
     "depends_on",
     "allows",
 ]
-SourceFormat = Literal["terraform_json", "kubernetes_yaml", "hybrid"]
-RequestFormat = Literal["auto", "terraform_json", "kubernetes_yaml"]
+SourceFormat = Literal["terraform_json", "terraform_hcl", "kubernetes_yaml", "hybrid"]
+RequestFormat = Literal[
+    "auto", "terraform_json", "terraform_hcl", "kubernetes_yaml", "hybrid"
+]
+TerraformFormat = Literal["auto", "terraform_json", "terraform_hcl"]
 MetadataValue = str | int | float | bool
 
 MAX_PAYLOAD_CHARS = 5_000_000
@@ -130,6 +133,15 @@ class AnalyzeRequest(BaseModel):
     format: RequestFormat = "auto"
     payload: str = Field(min_length=1, max_length=MAX_PAYLOAD_CHARS)
     scenario_name: str = Field(default="custom-plan", min_length=1, max_length=120)
+
+
+class HybridAnalyzeRequest(BaseModel):
+    """Request body pairing a Terraform layer with a Kubernetes YAML layer."""
+
+    terraform_payload: str = Field(min_length=1, max_length=MAX_PAYLOAD_CHARS)
+    kubernetes_payload: str = Field(min_length=1, max_length=MAX_PAYLOAD_CHARS)
+    terraform_format: TerraformFormat = "auto"
+    scenario_name: str = Field(default="hybrid-stack", min_length=1, max_length=120)
 
 
 class DemoScenarioSummary(BaseModel):

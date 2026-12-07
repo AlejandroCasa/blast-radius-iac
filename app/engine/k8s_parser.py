@@ -1,5 +1,6 @@
 """Deterministic parser for multi-document Kubernetes YAML manifests."""
 
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,6 +23,12 @@ WRITE_VERBS: frozenset[str] = frozenset(
 )
 CPU_DEFAULT_CORES = 0.25
 MEMORY_DEFAULT_GIB = 0.5
+WORKLOAD_IDENTITY_ANNOTATIONS: dict[str, str] = {
+    "eks.amazonaws.com/role-arn": "irsa_role_arn",
+    "iam.gke.io/gcp-service-account": "gcp_service_account",
+    "azure.workload.identity/client-id": "azure_client_id",
+}
+ROLE_ARN_NAME = re.compile(r":role/(?:.*/)?([^/]+)$")
 MEMORY_UNITS: dict[str, float] = {
     "Ki": 1 / (1024 * 1024),
     "Mi": 1 / 1024,
@@ -284,11 +291,30 @@ def _handle_workload(state: ParseState, doc: JSONDict) -> None:
     )
 
 
+def role_name_from_arn(arn: str) -> str:
+    """IAM role name from a role ARN (``arn:aws:iam::1:role/path/name``)."""
+    match = ROLE_ARN_NAME.search(arn.strip())
+    return match.group(1) if match else ""
+
+
+def _record_workload_identity(draft: NodeDraft, doc: JSONDict) -> None:
+    """Copy IRSA / GKE / Azure workload identity annotations into metadata."""
+    annotations = _labels(_as_dict(doc.get("metadata")).get("annotations"))
+    for annotation, key in WORKLOAD_IDENTITY_ANNOTATIONS.items():
+        value = annotations.get(annotation, "").strip()
+        if value:
+            draft.metadata[key] = value
+    role_name = role_name_from_arn(str(draft.metadata.get("irsa_role_arn", "")))
+    if role_name:
+        draft.metadata["irsa_role_name"] = role_name
+
+
 def _handle_service_account(state: ParseState, doc: JSONDict) -> None:
     draft = state.builder.add(_draft(doc, "k8s_rbac"))
     automount = doc.get("automountServiceAccountToken")
     if isinstance(automount, bool):
         draft.metadata["automount_token"] = automount
+    _record_workload_identity(draft, doc)
 
 
 def _rule_sets(rule: JSONDict) -> tuple[set[str], set[str]]:

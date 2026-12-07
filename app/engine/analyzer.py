@@ -1,12 +1,15 @@
 """Graph analysis: BFS blast radius, attack-path discovery, and full pipeline."""
 
 import json
+import re
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from app.engine.finops import apply_costs, summarize_finops
 from app.engine.graph import is_sensitive, node_flags
+from app.engine.hcl_parser import parse_terraform_hcl
+from app.engine.hybrid import is_hybrid_envelope, parse_hybrid_payload
 from app.engine.k8s_parser import parse_kubernetes_yaml
 from app.engine.remediation import remediation_for_path
 from app.engine.terraform_parser import parse_terraform_json
@@ -33,6 +36,15 @@ TERRAFORM_KEYS: tuple[str, ...] = (
     "configuration",
     "format_version",
 )
+HCL_RESOURCE_BLOCK = re.compile(
+    r'^[ \t]*resource[ \t]+"[^"\n]+"[ \t]+"[^"\n]+"[ \t]*\{', re.MULTILINE
+)
+PARSERS: dict[str, Callable[[str], tuple[list[GraphNode], list[GraphEdge]]]] = {
+    "terraform_json": parse_terraform_json,
+    "terraform_hcl": parse_terraform_hcl,
+    "kubernetes_yaml": parse_kubernetes_yaml,
+    "hybrid": parse_hybrid_payload,
+}
 
 
 class AnalysisError(ValueError):
@@ -226,14 +238,21 @@ def overall_score(
 
 
 def detect_format(payload: str) -> SourceFormat:
-    """Auto-detect Terraform plan JSON vs Kubernetes YAML."""
+    """Auto-detect Terraform JSON, HCL2, hybrid envelope, or Kubernetes YAML."""
     stripped = payload.lstrip()
     if not stripped.startswith("{"):
-        return "kubernetes_yaml"
+        is_hcl = HCL_RESOURCE_BLOCK.search(stripped) is not None
+        return "terraform_hcl" if is_hcl else "kubernetes_yaml"
     try:
         document = json.loads(stripped)
     except json.JSONDecodeError as exc:
         raise AnalysisError(f"invalid JSON payload: {exc.msg}") from exc
+    return _detect_json_format(document)
+
+
+def _detect_json_format(document: object) -> SourceFormat:
+    if is_hybrid_envelope(document):
+        return "hybrid"
     if isinstance(document, dict) and any(k in document for k in TERRAFORM_KEYS):
         return "terraform_json"
     return "kubernetes_yaml"
@@ -241,19 +260,15 @@ def detect_format(payload: str) -> SourceFormat:
 
 def resolve_format(payload: str, request_format: RequestFormat) -> SourceFormat:
     """Honour an explicit format or fall back to auto-detection."""
-    if request_format == "terraform_json":
-        return "terraform_json"
-    if request_format == "kubernetes_yaml":
-        return "kubernetes_yaml"
-    return detect_format(payload)
+    if request_format == "auto":
+        return detect_format(payload)
+    return request_format
 
 
 def _parse(
     payload: str, source_format: SourceFormat
 ) -> tuple[list[GraphNode], list[GraphEdge]]:
-    if source_format == "terraform_json":
-        return parse_terraform_json(payload)
-    return parse_kubernetes_yaml(payload)
+    return PARSERS[source_format](payload)
 
 
 def analyze_graph(
@@ -283,7 +298,7 @@ def analyze_graph(
 def analyze_payload(
     payload: str, request_format: RequestFormat = "auto", scenario_name: str = "custom"
 ) -> AnalysisResult:
-    """Parse and analyze a Terraform plan JSON or Kubernetes YAML payload."""
+    """Parse and analyze Terraform (JSON/HCL2), Kubernetes, or hybrid input."""
     if not payload.strip():
         raise AnalysisError("payload is empty")
     source_format = resolve_format(payload, request_format)

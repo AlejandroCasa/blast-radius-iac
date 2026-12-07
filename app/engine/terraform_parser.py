@@ -50,6 +50,8 @@ CATEGORY_BY_TYPE: dict[str, Category] = {
     "aws_secretsmanager_secret_version": "secret",  # nosec B105 - resource category
     "aws_ssm_parameter": "secret",
     "aws_kms_key": "secret",
+    "google_service_account": "iam",
+    "azurerm_user_assigned_identity": "iam",
 }
 
 CATEGORY_BY_PREFIX: tuple[tuple[str, Category], ...] = (
@@ -114,6 +116,9 @@ SERVICE_TARGETS: dict[str, tuple[str, ...]] = {
 }
 
 WRITE_VERB_PREFIXES: tuple[str, ...] = ("Put", "Delete", "Create", "Update", "Attach")
+WEB_IDENTITY_ACTION = "sts:AssumeRoleWithWebIdentity"
+SERVICE_ACCOUNT_SUBJECT_PREFIX = "system:serviceaccount:"
+GCP_SA_DOMAIN = ".iam.gserviceaccount.com"
 
 
 class TerraformPlanError(ValueError):
@@ -234,7 +239,8 @@ def _collect_references(node: object) -> Iterator[str]:
             yield from _collect_references(item)
 
 
-def _normalize_reference(ref: str, prefix: str) -> str | None:
+def normalize_reference(ref: str, prefix: str) -> str | None:
+    """Reduce a reference expression to a managed resource base address."""
     parts = INDEX_PATTERN.sub("", ref).split(".")
     if len(parts) < 2 or parts[0] in {"var", "local", "data", "module", "each"}:
         return None
@@ -264,7 +270,7 @@ def extract_config_references(plan: JSONDict) -> dict[str, set[str]]:
             address = f"{prefix}{resource['address']}"
             found = refs.setdefault(address, set())
             for ref in _collect_references(resource.get("expressions")):
-                normalized = _normalize_reference(ref, prefix)
+                normalized = normalize_reference(ref, prefix)
                 if normalized is not None and normalized != address:
                     found.add(normalized)
     return refs
@@ -309,11 +315,17 @@ def link_references(plan: JSONDict, resources: dict[str, TfResource]) -> None:
     for address in sorted(resources):
         item = resources[address]
         by_base.setdefault(item.base_address, []).append(item)
-    identifiers = _identifier_index(resources)
     for resource in resources.values():
         for base in sorted(config_refs.get(resource.base_address, set())):
             for target in _resolve_instances(resource, base, by_base):
                 resource.refs.add(target.address)
+    link_value_references(resources)
+
+
+def link_value_references(resources: dict[str, TfResource]) -> None:
+    """Add refs implied by attribute values matching another resource's id."""
+    identifiers = _identifier_index(resources)
+    for resource in resources.values():
         resource.refs.update(_value_link_targets(resource, identifiers))
         resource.refs.discard(resource.address)
 
@@ -456,19 +468,22 @@ def _detect_nat(draft: NodeDraft, values: JSONDict) -> None:
     draft.metadata["connectivity_type"] = _str(values, "connectivity_type", "public")
 
 
-def parse_policy_document(raw: object) -> tuple[list[str], list[str]]:
-    """Extract (actions, resources) from an IAM policy JSON string or object."""
+def _policy_statements(raw: object) -> list[JSONDict]:
+    """Allow statements of an IAM policy JSON string or object."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
         except json.JSONDecodeError:
-            return [], []
+            return []
+    statements = [_as_dict(s) for s in _as_list(_as_dict(raw).get("Statement"))]
+    return [s for s in statements if s.get("Effect", "Allow") == "Allow"]
+
+
+def parse_policy_document(raw: object) -> tuple[list[str], list[str]]:
+    """Extract (actions, resources) from an IAM policy JSON string or object."""
     actions: list[str] = []
     resources: list[str] = []
-    for statement in _as_list(_as_dict(raw).get("Statement")):
-        stmt = _as_dict(statement)
-        if stmt.get("Effect", "Allow") != "Allow":
-            continue
+    for stmt in _policy_statements(raw):
         actions.extend(_string_list(stmt.get("Action")))
         resources.extend(_string_list(stmt.get("Resource")))
     return sorted(set(actions)), sorted(set(resources))
@@ -492,6 +507,55 @@ def _detect_policy(draft: NodeDraft, values: JSONDict) -> None:
         draft.flag("iam_privilege_escalation")
 
 
+def irsa_trust_subjects(raw: object) -> list[str]:
+    """``system:serviceaccount:<ns>:<sa>`` patterns trusted via web identity."""
+    subjects: set[str] = set()
+    for stmt in _policy_statements(raw):
+        if WEB_IDENTITY_ACTION in _string_list(stmt.get("Action")):
+            subjects.update(_condition_subjects(_as_dict(stmt.get("Condition"))))
+    return sorted(subjects)
+
+
+def _condition_subjects(condition: JSONDict) -> Iterator[str]:
+    for operator in condition.values():
+        for key, value in _as_dict(operator).items():
+            if not str(key).endswith(":sub"):
+                continue
+            for subject in _string_list(value):
+                if subject.startswith(SERVICE_ACCOUNT_SUBJECT_PREFIX):
+                    yield subject
+
+
+def _detect_role(draft: NodeDraft, values: JSONDict) -> None:
+    arn = values.get("arn")
+    if isinstance(arn, str) and arn:
+        draft.metadata["arn"] = arn
+    subjects = irsa_trust_subjects(values.get("assume_role_policy"))
+    if subjects:
+        draft.metadata["irsa_subjects"] = ",".join(subjects)
+
+
+def _detect_gcp_service_account(draft: NodeDraft, values: JSONDict) -> None:
+    account_id = _str(values, "account_id", "")
+    project = _str(values, "project", "")
+    email = _str(values, "email", "")
+    if account_id and project and not email:
+        email = f"{account_id}@{project}{GCP_SA_DOMAIN}"
+    for key, value in (
+        ("gcp_account_id", account_id),
+        ("gcp_project", project),
+        ("gcp_email", email),
+    ):
+        if value:
+            draft.metadata[key] = value
+
+
+def _detect_azure_identity(draft: NodeDraft, values: JSONDict) -> None:
+    client_id = _str(values, "client_id", "")
+    if client_id:
+        draft.metadata["azure_client_id"] = client_id
+
+
 DETECTORS: dict[str, Callable[[NodeDraft, JSONDict], None]] = {
     "aws_lambda_function_url": _detect_function_url,
     "aws_lambda_function": _detect_lambda,
@@ -507,6 +571,9 @@ DETECTORS: dict[str, Callable[[NodeDraft, JSONDict], None]] = {
     "aws_nat_gateway": _detect_nat,
     "aws_iam_role_policy": _detect_policy,
     "aws_iam_policy": _detect_policy,
+    "aws_iam_role": _detect_role,
+    "google_service_account": _detect_gcp_service_account,
+    "azurerm_user_assigned_identity": _detect_azure_identity,
 }
 
 
@@ -638,6 +705,13 @@ def parse_terraform_plan(plan: JSONDict) -> tuple[list[GraphNode], list[GraphEdg
     if not resources:
         raise TerraformPlanError("terraform plan contains no managed resources")
     link_references(plan, resources)
+    return build_resource_graph(resources)
+
+
+def build_resource_graph(
+    resources: dict[str, TfResource],
+) -> tuple[list[GraphNode], list[GraphEdge]]:
+    """Classify linked resources and expand policy and reference edges."""
     builder = GraphBuilder()
     for address in sorted(resources):
         builder.add(classify(resources[address]))
