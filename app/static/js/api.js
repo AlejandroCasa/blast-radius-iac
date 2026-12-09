@@ -113,6 +113,26 @@ export function fetchDiffSample() {
   return request("/api/v1/diff/sample");
 }
 
+/** GET /api/v1/scenarios/{id}/whatif -> WhatIfCatalog (baseline + toggles) */
+export function fetchWhatIfCatalog(scenarioId) {
+  return request(`/api/v1/scenarios/${encodeURIComponent(scenarioId)}/whatif`);
+}
+
+/**
+ * POST /api/v1/whatif -> WhatIfResponse.
+ * `source` is `{ scenarioId }` or `{ payload, format, scenarioName }`.
+ */
+export function runWhatIf(source, activeToggles, { signal } = {}) {
+  const body = source.scenarioId
+    ? { scenario_id: source.scenarioId }
+    : { payload: source.payload, format: source.format, scenario_name: source.scenarioName };
+  return request("/api/v1/whatif", {
+    method: "POST",
+    body: JSON.stringify({ ...body, active_toggles: activeToggles }),
+    signal,
+  });
+}
+
 /** POST /api/v1/scenarios/{id}/simulate/{node} -> BlastRadiusImpact */
 export function simulateNode(scenarioId, nodeId) {
   const node = nodeId.split("/").map(encodeURIComponent).join("/");

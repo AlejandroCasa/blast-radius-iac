@@ -37,6 +37,7 @@ JS_MODULES: tuple[str, ...] = (
     "/static/js/inspector.js",
     "/static/js/export.js",
     "/static/js/diff.js",
+    "/static/js/whatif.js",
     "/static/js/app.js",
 )
 
@@ -215,6 +216,7 @@ def test_app_module_wires_cockpit_modules() -> None:
         "./inspector.js",
         "./export.js",
         "./diff.js",
+        "./whatif.js",
     )
     for module in modules:
         assert f'from "{module}"' in source
@@ -351,6 +353,80 @@ def test_export_module_supports_svg_and_2x_png() -> None:
     assert "export async function exportPng" in source
     assert "PNG_SCALE = 2" in source
     assert "blastradius-" in source
+
+
+def test_cockpit_renders_whatif_simulator_inside_paths_panel() -> None:
+    html = _cockpit_html()
+    panel = re.search(
+        r'<section class="panel" role="tabpanel" id="panel-paths".*?id="path-list"',
+        html,
+        re.DOTALL,
+    )
+    assert panel is not None, "What-If simulator must sit above the path list"
+    block = panel.group(0)
+    assert re.search(r'id="whatif-panel"[^>]*aria-labelledby="whatif-title"', block)
+    assert re.search(r'id="whatif-panel"[^>]*\shidden', block)
+    for hook in ("whatif-title", "whatif-summary", "whatif-toggles"):
+        assert f'id="{hook}"' in block
+    assert re.search(r'id="btn-whatif-reset"[^>]*\shidden', block)
+    assert re.search(r'id="whatif-summary"[^>]*aria-live="polite"', block)
+    assert "What-If Remediation Simulator" in block
+
+
+def test_whatif_module_renders_switches_and_guards_stale_responses() -> None:
+    source = client.get("/static/js/whatif.js").text
+    assert "export class WhatIfPanel" in source
+    assert 'from "./api.js"' in source
+    assert 'from "./dom.js"' in source
+    assert 'role: "switch"' in source
+    assert '"aria-checked"' in source
+    for badge in ('"SECURITY"', '"FINOPS"'):
+        assert badge in source
+    for label in ('"Score"', '"Paths"', '"Savings"', "-> "):
+        assert label in source
+    assert "WHATIF_DEBOUNCE_MS" in source
+    assert "setTimeout" in source and "clearTimeout" in source
+    assert "AbortController" in source
+    assert "sequence === this.sequence" in source
+    assert "generation !== this.generation" in source
+    for hook in ("#whatif-toggles", "#whatif-summary", "#btn-whatif-reset"):
+        assert f'"{hook}"' in source
+
+
+def test_app_module_wires_whatif_simulation_and_resets() -> None:
+    source = client.get("/static/js/app.js").text
+    assert 'from "./whatif.js"' in source
+    assert '"whatif-panel"' in source
+    assert "function applySimulation" in source
+    assert "graph.render(result, { preserveView: true })" in source
+    assert "whatIf.load(" in source
+    assert "whatIf.disable()" in source
+    assert "renderKpis(result, response)" in source
+
+
+def test_api_module_exposes_whatif_helpers() -> None:
+    source = client.get("/static/js/api.js").text
+    assert "/api/v1/whatif" in source
+    assert "/whatif`" in source
+    assert "export function runWhatIf" in source
+    assert "export function fetchWhatIfCatalog" in source
+    assert "active_toggles" in source
+
+
+def test_graph_module_marks_remediated_nodes_and_preserves_view() -> None:
+    source = client.get("/static/js/graph.js").text
+    assert "whatif-fixed" in source
+    assert "whatif_applied" in source
+    assert "render(result, { preserveView = false } = {})" in source
+    cockpit = client.get("/static/css/cockpit.css").text
+    for selector in (
+        '.whatif-switch[aria-checked="true"]',
+        ".whatif-badge.is-security",
+        ".whatif-badge.is-finops",
+        ".whatif-stat-value.is-good",
+        ".graph-svg .node.whatif-fixed .node-halo",
+    ):
+        assert selector in cockpit
 
 
 def test_rendering_never_uses_inner_html() -> None:

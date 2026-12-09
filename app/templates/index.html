@@ -143,7 +143,18 @@
         </div>
 
         <section class="panel" role="tabpanel" id="panel-paths" aria-labelledby="tab-paths">
-          <ol class="path-list" id="path-list"></ol>
+          <section class="whatif" id="whatif-panel" aria-labelledby="whatif-title" hidden>
+            <header class="whatif-header">
+              <h3 class="section-title" id="whatif-title">What-If Remediation Simulator</h3>
+              <button type="button" class="btn btn-small" id="btn-whatif-reset" hidden>
+                <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2 M3.5 2.5v2.8h2.8" /></svg>
+                Reset
+              </button>
+            </header>
+            <div class="whatif-summary" id="whatif-summary" aria-live="polite" data-state="baseline"></div>
+            <ul class="whatif-list" id="whatif-toggles" aria-label="Remediation toggles"></ul>
+          </section>
+          <ol class="path-list" id="path-list" aria-label="Attack paths"></ol>
           <section class="remediation" id="remediation" aria-labelledby="remediation-title">
             <header class="remediation-header">
               <h3 class="section-title" id="remediation-title">Remediation Preview</h3>

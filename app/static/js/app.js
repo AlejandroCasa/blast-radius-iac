@@ -29,6 +29,7 @@ import { formatUsd, h, mount, severityForScore } from "./dom.js";
 import { exportPng, exportSvg } from "./export.js";
 import { BlastGraph } from "./graph.js";
 import { Inspector } from "./inspector.js";
+import { WhatIfPanel } from "./whatif.js";
 
 const SEVERITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 const SCORE_TONE = { critical: "coral", high: "amber", medium: "cyan", low: "teal" };
@@ -40,6 +41,12 @@ const state = {
   scenarios: [],
   scenarioId: null,
   custom: null,
+  /** Request that produced `custom`, re-played by the What-If simulator. */
+  customSource: null,
+  /** Un-simulated analysis currently loaded (What-If baseline). */
+  baseline: null,
+  /** Latest WhatIfResponse, or null when no remediation is toggled on. */
+  whatif: null,
   result: null,
   activePathId: null,
   overlay: true,
@@ -60,6 +67,12 @@ const graph = new BlastGraph($("graph-canvas"), {
 
 const inspector = new Inspector({
   onPathSelect: (pathId) => selectPath(pathId),
+  onNotify: (message, tone) => toast(message, tone),
+});
+
+const whatIf = new WhatIfPanel({
+  root: $("whatif-panel"),
+  onSimulated: (response) => applySimulation(response),
   onNotify: (message, tone) => toast(message, tone),
 });
 
@@ -128,14 +141,18 @@ function renderSwitcher() {
 
 /* ---------- KPI strip ---------- */
 
-function renderKpis(result) {
+/** Render KPIs for `result`; `whatif` (a WhatIfResponse) annotates simulated deltas. */
+function renderKpis(result, whatif = null) {
   const score = result.blast_radius_score;
   const band = severityForScore(score);
+  $("kpi-strip").dataset.whatif = whatif ? "on" : "off";
   $("kpi-score").dataset.tone = SCORE_TONE[band];
   $("kpi-score-value").textContent = String(score);
   $("kpi-score-fill").style.width = `${score}%`;
   $("kpi-score-meter").setAttribute("aria-valuenow", String(score));
-  $("kpi-score-detail").textContent = `${band.toUpperCase()} / ${result.findings_count} findings across ${result.nodes.length} resources`;
+  $("kpi-score-detail").textContent = whatif
+    ? `WHAT-IF ${whatif.baseline_score} -> ${whatif.simulated_score} / ${result.findings_count} findings remain`
+    : `${band.toUpperCase()} / ${result.findings_count} findings across ${result.nodes.length} resources`;
 
   const paths = result.attack_paths;
   const critical = paths.filter((p) => p.severity === "critical").length;
@@ -153,7 +170,9 @@ function renderKpis(result) {
   const share = finops.total_monthly_cost_usd > 0 ? (savings / finops.total_monthly_cost_usd) * 100 : 0;
   $("kpi-savings").dataset.tone = savings > 0 ? "teal" : "neutral";
   $("kpi-savings-value").textContent = formatUsd(savings);
-  $("kpi-savings-detail").textContent = `${share.toFixed(1)}% of run-rate recoverable`;
+  $("kpi-savings-detail").textContent = whatif
+    ? `What-If already saves ${formatUsd(whatif.monthly_savings_usd)} / mo`
+    : `${share.toFixed(1)}% of run-rate recoverable`;
 }
 
 /* ---------- Highlight state ---------- */
@@ -207,8 +226,18 @@ function stageFormat(result) {
   return `${result.source_format.replace("_", " ").toUpperCase()} / ${result.nodes.length} RESOURCES / ${result.edges.length} RELATIONS`;
 }
 
+/** Where the What-If simulator can re-play the current baseline from, if anywhere. */
+function whatIfSource(result, scenarioId) {
+  if (scenarioId) {
+    return { scenarioId };
+  }
+  return result === state.custom ? state.customSource : null;
+}
+
 function applyResult(result, scenarioId) {
   leaveDiffMode();
+  state.baseline = result;
+  state.whatif = null;
   state.result = result;
   state.scenarioId = scenarioId;
   state.selectedNodeId = null;
@@ -222,6 +251,36 @@ function applyResult(result, scenarioId) {
   inspector.selectTab("paths");
   renderKpis(result);
   renderSwitcher();
+  refreshHighlight();
+  whatIf.load(whatIfSource(result, scenarioId), result);
+}
+
+/** Keep the focused attack path if the same hop chain survives the simulation. */
+function carryActivePath(previous, result) {
+  const chain = previous?.attack_paths.find((p) => p.id === state.activePathId)?.nodes.join("|");
+  const match = result.attack_paths.find((p) => p.nodes.join("|") === chain);
+  return match ? match.id : defaultPathId(result);
+}
+
+/** Apply a WhatIfResponse (or `null` to restore the baseline) to every view. */
+function applySimulation(response) {
+  if (state.diff || !state.baseline) {
+    return;
+  }
+  const result = response ? response.simulated : state.baseline;
+  state.activePathId = carryActivePath(state.result, result);
+  state.whatif = response;
+  state.result = result;
+  state.selectedNodeId = null;
+  state.selectedImpact = null;
+  $("graph-empty").hidden = result.nodes.length > 0;
+  $("stage-format").textContent = response
+    ? `${stageFormat(result)} / WHAT-IF ${response.active_toggles.length} FIX(ES)`
+    : stageFormat(result);
+  graph.render(result, { preserveView: true });
+  inspector.setResult(result);
+  inspector.setActivePath(state.activePathId);
+  renderKpis(result, response);
   refreshHighlight();
 }
 
@@ -326,7 +385,10 @@ function selectDiffPath(key) {
 }
 
 function enterDiffMode(response) {
-  const previous = state.diff?.previous ?? (state.result ? { result: state.result, scenarioId: state.scenarioId } : null);
+  const baseline = state.baseline ?? state.result;
+  const previous = state.diff?.previous ?? (baseline ? { result: baseline, scenarioId: state.scenarioId } : null);
+  whatIf.disable();
+  state.whatif = null;
   const merged = buildMergedDiffGraph(response);
   state.diff = { response, merged, activeKey: null, previous };
   state.result = merged;
@@ -399,8 +461,9 @@ function exportMeta() {
   }
   const result = state.result;
   const scenario = state.scenarios.find((item) => item.id === state.scenarioId);
+  const name = scenario ? scenario.name : result.scenario_name;
   return {
-    title: scenario ? scenario.name : result.scenario_name,
+    title: state.whatif ? `${name} What-If` : name,
     score: result.blast_radius_score,
     format: result.source_format.replace("_", " "),
     pathCount: result.attack_paths.length,
@@ -462,6 +525,7 @@ async function submitAnalyze(event) {
     const request = { format: $("analyze-format").value, payload, scenarioName };
     const { result, note } = await runAnalysis(request, $("analyze-save-snapshot").checked);
     state.custom = result;
+    state.customSource = { payload, format: request.format, scenarioName };
     applyResult(result, null);
     closeAnalyzeModal();
     toast(`Analyzed ${result.nodes.length} resources${note}`);

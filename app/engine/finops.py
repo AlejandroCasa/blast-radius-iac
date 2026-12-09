@@ -86,8 +86,9 @@ def _lambda_cost(node: GraphNode) -> float:
     return gb_seconds * rate + requests
 
 
-def _nat_cost(_: GraphNode) -> float:
-    return NAT_HOURLY * HOURS_PER_MONTH + NAT_DATA_GB * NAT_DATA_PER_GB
+def _nat_cost(node: GraphNode) -> float:
+    data_gb = _meta_float(node, "data_processed_gb", NAT_DATA_GB)
+    return NAT_HOURLY * HOURS_PER_MONTH + data_gb * NAT_DATA_PER_GB
 
 
 def _lb_cost(node: GraphNode) -> float:
@@ -96,8 +97,11 @@ def _lb_cost(node: GraphNode) -> float:
     return ALB_HOURLY * HOURS_PER_MONTH + ALB_LCU_MONTHLY
 
 
-def _s3_cost(_: GraphNode) -> float:
-    return S3_ASSUMED_GB * S3_GB_MONTH
+def _s3_cost(node: GraphNode) -> float:
+    cost = S3_ASSUMED_GB * S3_GB_MONTH
+    if node.metadata.get("intelligent_tiering") is True:
+        cost *= 1 - S3_TIERING_RATE
+    return cost
 
 
 def _flat(amount: float) -> Callable[[GraphNode], float]:
@@ -217,6 +221,8 @@ def _lb_hint(node: GraphNode, nodes: list[GraphNode]) -> Hint:
 
 
 def _s3_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
+    if node.metadata.get("intelligent_tiering") is True:
+        return "Intelligent-Tiering enabled; add lifecycle expiration rules.", 0.0
     return (
         "Enable S3 Intelligent-Tiering and lifecycle expiration.",
         node.monthly_cost_usd * S3_TIERING_RATE,

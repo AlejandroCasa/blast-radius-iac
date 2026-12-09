@@ -1,5 +1,6 @@
 """Versioned REST API for scenarios, analysis, simulation, snapshots, and diffs."""
 
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -11,10 +12,17 @@ from app.engine.diff import diff_analyses
 from app.engine.hybrid import analyze_hybrid
 from app.engine.rego_exporter import export_for_analysis, export_rego_bundle
 from app.engine.scenarios import (
+    SCENARIOS,
     UnknownScenarioError,
     analyze_scenario,
     list_scenarios,
     load_pr_sample,
+)
+from app.engine.whatif import (
+    WhatIfError,
+    list_whatif_toggles,
+    run_whatif,
+    whatif_catalog,
 )
 from app.schemas import (
     AnalysisResult,
@@ -32,6 +40,10 @@ from app.schemas import (
     RequestFormat,
     SnapshotDetail,
     SnapshotSummary,
+    WhatIfCatalog,
+    WhatIfRequest,
+    WhatIfResponse,
+    WhatIfToggle,
 )
 from app.store import DEFAULT_LIST_LIMIT, SnapshotStore, get_snapshot_store
 
@@ -234,6 +246,49 @@ def get_rego_module(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"module '{filename}' has no rules for this scope",
     )
+
+
+@lru_cache(maxsize=len(SCENARIOS))
+def _scenario_toggles(scenario_id: str) -> tuple[WhatIfToggle, ...]:
+    """Per-toggle estimates for a built-in scenario (deterministic, cached)."""
+    return tuple(list_whatif_toggles(analyze_scenario(scenario_id)))
+
+
+def _bad_request(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+def _whatif_baseline(
+    request: WhatIfRequest,
+) -> tuple[AnalysisResult, list[WhatIfToggle] | None]:
+    try:
+        source = request.source()
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+    if source == "scenario":
+        scenario_id = str(request.scenario_id)
+        baseline = _scenario_or_404(scenario_id)
+        return baseline, [t.model_copy() for t in _scenario_toggles(scenario_id)]
+    payload = str(request.payload)
+    return _analyze_or_400(payload, request.format, request.scenario_name), None
+
+
+@router.get("/scenarios/{scenario_id}/whatif", response_model=WhatIfCatalog)
+def get_scenario_whatif(scenario_id: str) -> WhatIfCatalog:
+    """Baseline summary and every What-If remediation toggle for a scenario."""
+    baseline = _scenario_or_404(scenario_id)
+    toggles = [toggle.model_copy() for toggle in _scenario_toggles(scenario_id)]
+    return whatif_catalog(baseline, toggles)
+
+
+@router.post("/whatif", response_model=WhatIfResponse)
+def whatif(request: WhatIfRequest) -> WhatIfResponse:
+    """Re-score a scenario or payload with remediation toggles switched on."""
+    baseline, toggles = _whatif_baseline(request)
+    try:
+        return run_whatif(baseline, request.active_toggles, toggles)
+    except WhatIfError as exc:
+        raise _bad_request(exc) from exc
 
 
 @router.post("/diff", response_model=DiffResponse)

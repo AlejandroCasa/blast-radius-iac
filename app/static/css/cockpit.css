@@ -2022,3 +2022,226 @@
     min-height: 520px;
   }
 }
+
+/* ---------- What-If Remediation Simulator ---------- */
+.whatif {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, rgba(45, 212, 191, 0.05), var(--bg-inset));
+}
+
+.whatif[hidden] {
+  display: none;
+}
+
+.whatif-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+}
+
+.whatif-header .btn[hidden] {
+  display: none;
+}
+
+.whatif-summary {
+  display: grid;
+  gap: var(--space-1);
+  transition: opacity 0.15s var(--ease-out);
+}
+
+.whatif-summary[data-state="pending"] {
+  opacity: 0.6;
+}
+
+.whatif-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--border-hairline);
+}
+
+.whatif-stat {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2);
+  background: var(--bg-surface);
+}
+
+.whatif-stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.whatif-stat-value {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.whatif-stat-value.is-good {
+  color: var(--signal-green);
+}
+
+.whatif-stat-value.is-bad {
+  color: var(--signal-coral);
+}
+
+.whatif-note {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.whatif-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.whatif-loading {
+  padding: var(--space-2);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.whatif-switch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease-out), background 0.15s var(--ease-out);
+}
+
+.whatif-switch:hover {
+  border-color: var(--border-hairline);
+  background: var(--bg-surface);
+}
+
+.whatif-switch[aria-checked="true"] {
+  border-color: rgba(45, 212, 191, 0.4);
+  background: var(--signal-teal-soft);
+}
+
+.switch-track {
+  position: relative;
+  display: inline-block;
+  width: 26px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  transition: background 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.15s var(--ease-out), background 0.15s var(--ease-out);
+}
+
+.whatif-switch[aria-checked="true"] .switch-track {
+  border-color: var(--signal-teal);
+  background: rgba(45, 212, 191, 0.22);
+}
+
+.whatif-switch[aria-checked="true"] .switch-thumb {
+  background: var(--signal-teal);
+  transform: translateX(12px);
+}
+
+.whatif-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.whatif-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.whatif-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.whatif-badge {
+  padding: 0 0.35rem;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.whatif-badge.is-security {
+  color: var(--signal-coral);
+  background: var(--signal-coral-soft);
+}
+
+.whatif-badge.is-finops {
+  color: var(--signal-amber);
+  background: var(--signal-amber-soft);
+}
+
+.whatif-desc {
+  overflow: hidden;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.whatif-estimate {
+  font-size: 0.64rem;
+  color: var(--text-secondary);
+}
+
+.kpi-strip[data-whatif="on"] .kpi-card {
+  border-color: rgba(45, 212, 191, 0.3);
+}
+
+/* Graph nodes remediated by the What-If simulator */
+.graph-svg .node.whatif-fixed .node-halo {
+  stroke: #2dd4bf;
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.75;
+}
+
+.graph-svg .node.whatif-fixed .node-accent {
+  fill: #2dd4bf;
+}

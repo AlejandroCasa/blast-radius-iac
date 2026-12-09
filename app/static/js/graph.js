@@ -261,13 +261,18 @@ function nodeTag(node) {
   return node.exposure === "public" ? "PUBLIC" : node.category.replace("k8s_", "k8s ").toUpperCase();
 }
 
+/** Nodes remediated by the What-If simulator carry `metadata.whatif_applied`. */
+function whatIfClass(node) {
+  return node.metadata?.whatif_applied ? "whatif-fixed" : "";
+}
+
 function buildNode(node, pos) {
   const isPublic = node.exposure === "public";
   const tag = nodeTag(node);
   return s(
     "g",
     {
-      class: `node ${diffStateClass(node)}`.trim(),
+      class: ["node", diffStateClass(node), whatIfClass(node)].filter(Boolean).join(" "),
       transform: `translate(${pos.x},${pos.y})`,
       tabindex: 0,
       role: "button",
@@ -344,8 +349,12 @@ export class BlastGraph {
     this.edgeEls = [];
   }
 
-  /** Render a full AnalysisResult, replacing any previous graph. */
-  render(result) {
+  /**
+   * Render a full AnalysisResult, replacing any previous graph.
+   * `preserveView` keeps the current pan / zoom (used by What-If re-renders).
+   */
+  render(result, { preserveView = false } = {}) {
+    const previousView = preserveView ? this.view : null;
     const nodes = [...result.nodes].sort((a, b) => byId(a.id, b.id));
     const ids = new Set(nodes.map((n) => n.id));
     const edges = result.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
@@ -383,7 +392,11 @@ export class BlastGraph {
     this.container.querySelector("svg.graph-svg")?.remove();
     this.container.append(svg);
     this.bindInteractions();
-    this.resetView();
+    if (previousView) {
+      this.setView(previousView);
+    } else {
+      this.resetView();
+    }
   }
 
   /** Content bounds in SVG user units (used by exports). */

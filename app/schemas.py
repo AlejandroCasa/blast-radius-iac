@@ -1,7 +1,7 @@
 """Typed Pydantic v2 contracts for the BlastRadius-IaC engine and REST API."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -328,3 +328,79 @@ class RegoBundle(BaseModel):
     scenario_id: str | None
     catalog_version: str
     files: list[RegoPolicyFile]
+
+
+# --------------------------------------------------------------------------- #
+# What-If remediation simulator
+# --------------------------------------------------------------------------- #
+
+WhatIfCategory = Literal["security", "finops", "both"]
+WhatIfSource = Literal["scenario", "payload"]
+ToggleId = Annotated[str, Field(min_length=1, max_length=64)]
+
+MAX_ACTIVE_TOGGLES = 64
+
+
+class WhatIfToggle(BaseModel):
+    """A remediation that can be simulated against an analyzed graph."""
+
+    id: str
+    label: str
+    category: WhatIfCategory
+    description: str
+    affected_node_ids: list[str]
+    estimated_score_delta: int
+    estimated_savings_usd: float
+
+
+class WhatIfRequest(BaseModel):
+    """Simulate remediation toggles on a built-in scenario or an inline payload.
+
+    Exactly one source must be supplied: ``scenario_id`` or ``payload``. Source
+    resolution is performed by :meth:`source` so the API can answer ambiguous
+    requests with ``400``.
+    """
+
+    scenario_id: str | None = Field(default=None, min_length=1, max_length=120)
+    payload: str | None = Field(default=None, max_length=MAX_PAYLOAD_CHARS)
+    format: RequestFormat = "auto"
+    scenario_name: str = Field(default="custom-plan", min_length=1, max_length=120)
+    active_toggles: list[ToggleId] = Field(
+        default_factory=list, max_length=MAX_ACTIVE_TOGGLES
+    )
+
+    def source(self) -> WhatIfSource:
+        """Resolve the request source or raise ``ValueError`` if ambiguous."""
+        has_scenario = self.scenario_id is not None
+        has_payload = self.payload is not None
+        if has_scenario == has_payload:
+            raise ValueError("supply exactly one of scenario_id or payload")
+        return "scenario" if has_scenario else "payload"
+
+
+class WhatIfCatalog(BaseModel):
+    """Baseline summary plus every remediation toggle applicable to it."""
+
+    scenario_name: str
+    baseline_score: int = Field(ge=0, le=100)
+    baseline_attack_path_count: int = Field(ge=0)
+    baseline_monthly_cost_usd: float
+    available_toggles: list[WhatIfToggle]
+
+
+class WhatIfResponse(BaseModel):
+    """Baseline vs simulated score, attack paths, and FinOps after remediation."""
+
+    scenario_name: str
+    baseline_score: int = Field(ge=0, le=100)
+    simulated_score: int = Field(ge=0, le=100)
+    score_delta: int
+    baseline_attack_path_count: int = Field(ge=0)
+    simulated_attack_path_count: int = Field(ge=0)
+    baseline_monthly_cost_usd: float
+    simulated_monthly_cost_usd: float
+    monthly_savings_usd: float
+    resolved_path_ids: list[str]
+    available_toggles: list[WhatIfToggle]
+    active_toggles: list[str]
+    simulated: AnalysisResult
