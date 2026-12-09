@@ -1,0 +1,510 @@
+# BlastRadius-IaC remediation catalog.
+#
+# Every risk flag emitted by the parsers maps to named Terraform, OPA/Rego,
+# and Kubernetes templates. Terraform and Kubernetes snippets are
+# ``string.Template`` strings rendered with ``$address``, ``$tf_name``,
+# ``$name``, and ``$namespace``. Rego rules are Rego v1 rule bodies (no
+# ``package``/``import``) that the exporter assembles into Conftest bundles:
+#
+#   target: terraform  -> evaluated against ``terraform show -json`` plans
+#   target: kubernetes -> evaluated against Kubernetes manifests
+#   input: document    -> one YAML/JSON document per evaluation
+#   input: combined    -> requires ``conftest test --combine`` (cross-document)
+version: "1.0.0"
+
+terraform_templates:
+  function_url: |-
+    # $address: require SigV4-signed callers, not anonymous
+    resource "aws_lambda_function_url" "$tf_name" {
+      # ...keep existing function_name argument...
+      authorization_type = "AWS_IAM"
+    }
+  least_privilege: |-
+    # $address: replace wildcard IAM with scoped statements
+    data "aws_iam_policy_document" "${tf_name}_least_privilege" {
+      statement {
+        sid       = "ScopedObjectRead"
+        effect    = "Allow"
+        actions   = ["s3:GetObject"]
+        resources = ["arn:aws:s3:::example-app-bucket/app/*"]
+      }
+      statement {
+        sid       = "ScopedSecretRead"
+        effect    = "Allow"
+        actions   = ["secretsmanager:GetSecretValue"]
+        resources = ["arn:aws:secretsmanager:us-east-1:111122223333:secret:app/*"]
+      }
+    }
+
+    resource "aws_iam_role_policy" "$tf_name" {
+      # ...keep existing role argument...
+      policy = data.aws_iam_policy_document.${tf_name}_least_privilege.json
+    }
+  public_bucket: |-
+    # $address: block every public ACL and bucket-policy path
+    resource "aws_s3_bucket_public_access_block" "${tf_name}_guard" {
+      bucket                  = $address.id
+      block_public_acls       = true
+      block_public_policy     = true
+      ignore_public_acls      = true
+      restrict_public_buckets = true
+    }
+
+    resource "aws_s3_bucket_ownership_controls" "${tf_name}_owner" {
+      bucket = $address.id
+      rule {
+        object_ownership = "BucketOwnerEnforced"
+      }
+    }
+  public_db: |-
+    # $address: keep the database off the public internet
+    resource "aws_db_instance" "$tf_name" {
+      # ...keep existing arguments...
+      publicly_accessible = false
+      storage_encrypted   = true
+      deletion_protection = true
+    }
+  open_sg: |-
+    # $address: replace 0.0.0.0/0 with the application tier only
+    resource "aws_security_group" "$tf_name" {
+      # ...keep existing name/vpc_id...
+      ingress {
+        description     = "App tier only"
+        from_port       = 5432
+        to_port         = 5432
+        protocol        = "tcp"
+        security_groups = [aws_security_group.app.id]
+      }
+    }
+  public_lb: |-
+    # $address: attach a managed WAF in front of the ALB
+    resource "aws_wafv2_web_acl_association" "${tf_name}_waf" {
+      resource_arn = $address.arn
+      web_acl_arn  = aws_wafv2_web_acl.edge.arn
+    }
+  public_instance: |-
+    # $address: reach the instance only via the ALB or SSM
+    resource "aws_instance" "$tf_name" {
+      # ...keep existing arguments...
+      associate_public_ip_address = false
+      metadata_options {
+        http_tokens = "required"
+      }
+    }
+  unencrypted: |-
+    # $address: enforce encryption at rest
+    resource "aws_db_instance" "$tf_name" {
+      # ...keep existing arguments...
+      storage_encrypted = true
+      kms_key_id        = aws_kms_key.data.arn
+    }
+
+k8s_templates:
+  default_deny: |-
+    # $namespace: default-deny, then allow the ingress controller
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny-all
+      namespace: $namespace
+    spec:
+      podSelector: {}
+      policyTypes: ["Ingress", "Egress"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-ingress-controller-to-$name
+      namespace: $namespace
+    spec:
+      podSelector:
+        matchLabels:
+          app: $name
+      policyTypes: ["Ingress"]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: ingress-nginx
+  hardened_pod: |-
+    # $namespace/$name: drop privileges and the API token
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: $name
+      namespace: $namespace
+    spec:
+      template:
+        spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: $name
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+  scoped_rbac: |-
+    # Replace cluster-admin with a namespaced, read-only Role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: app-readonly
+      namespace: production
+    rules:
+      - apiGroups: [""]
+        resources: ["configmaps"]
+        verbs: ["get", "list"]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: app-readonly
+      namespace: production
+    subjects:
+      - kind: ServiceAccount
+        name: app
+        namespace: production
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: app-readonly
+  secrets_scope: |-
+    # $name: pin secret access to explicit resourceNames
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: $name-scoped-secrets
+      namespace: production
+    rules:
+      - apiGroups: [""]
+        resources: ["secrets"]
+        resourceNames: ["app-runtime-config"]
+        verbs: ["get"]
+  internal_service: |-
+    # $namespace/$name: keep the Service internal (Ingress only)
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: $name
+      namespace: $namespace
+    spec:
+      type: ClusterIP
+  ingress_tls: |-
+    # $namespace/$name: enforce TLS and restrict source ranges
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: $name
+      namespace: $namespace
+      annotations:
+        nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+        nginx.ingress.kubernetes.io/whitelist-source-range: "203.0.113.0/24"
+    spec:
+      tls:
+        - hosts: ["app.example.com"]
+          secretName: $name-tls
+
+rego_rules:
+  function_url:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_lambda_function_url"
+        rc.change.after.authorization_type == "NONE"
+        msg := sprintf("%s: Lambda Function URL must use AWS_IAM auth", [rc.address])
+      }
+  wildcard_action:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type in {"aws_iam_policy", "aws_iam_role_policy"}
+        pattern := `"Action":\s*(\[[^\]]*)?"(\*|[a-z0-9-]+:\*)"`
+        regex.match(pattern, rc.change.after.policy)
+        msg := sprintf("%s: IAM policy grants wildcard actions", [rc.address])
+      }
+  escalation:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type in {"aws_iam_policy", "aws_iam_role_policy"}
+        pattern := `"(iam:\*|iam:PassRole|iam:CreateAccessKey|\*)"`
+        regex.match(pattern, rc.change.after.policy)
+        msg := sprintf("%s: IAM policy enables privilege escalation", [rc.address])
+      }
+  wildcard_resource:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type in {"aws_iam_policy", "aws_iam_role_policy"}
+        regex.match(`"Resource":\s*(\[[^\]]*)?"\*"`, rc.change.after.policy)
+        msg := sprintf("%s: IAM policy targets Resource \"*\"", [rc.address])
+      }
+  public_bucket:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_s3_bucket"
+        not fully_blocked(rc.address)
+        msg := sprintf("%s: S3 bucket lacks a full public access block", [rc.address])
+      }
+
+      fully_blocked(address) if {
+        some pab in input.configuration.root_module.resources
+        pab.type == "aws_s3_bucket_public_access_block"
+        some ref in pab.expressions.bucket.references
+        startswith(ref, address)
+      }
+  public_db:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type in {"aws_db_instance", "aws_rds_cluster"}
+        rc.change.after.publicly_accessible == true
+        msg := sprintf("%s: database must not be publicly accessible", [rc.address])
+      }
+  open_sg:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some sg in input.planned_values.root_module.resources
+        sg.type == "aws_security_group"
+        some rule in sg.values.ingress
+        ipv4 := object.get(rule, "cidr_blocks", [])
+        some cidr in array.concat(ipv4, object.get(rule, "ipv6_cidr_blocks", []))
+        cidr in {"0.0.0.0/0", "::/0"}
+        msg := sprintf("%s: ingress open to %s on port %v", [sg.address, cidr, rule.from_port])
+      }
+  public_lb:
+    target: terraform
+    input: document
+    source: |-
+      warn contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_lb"
+        rc.change.after.internal == false
+        not waf_associated
+        msg := sprintf("%s: internet-facing load balancer without WAF", [rc.address])
+      }
+
+      waf_associated if {
+        some rc in input.resource_changes
+        rc.type == "aws_wafv2_web_acl_association"
+      }
+  public_instance:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_instance"
+        rc.change.after.associate_public_ip_address == true
+        msg := sprintf("%s: EC2 instance must not get a public IP", [rc.address])
+      }
+  unencrypted:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_db_instance"
+        rc.change.after.storage_encrypted == false
+        msg := sprintf("%s: database storage must be encrypted", [rc.address])
+      }
+  netpol:
+    target: kubernetes
+    input: combined
+    source: |-
+      # Evaluate with: conftest test --combine manifests/
+      deny contains msg if {
+        some file in input
+        doc := file.contents
+        doc.kind in {"Deployment", "StatefulSet", "DaemonSet"}
+        not namespace_has_policy(doc.metadata.namespace)
+        msg := sprintf("%s/%s: no NetworkPolicy in namespace", [doc.kind, doc.metadata.name])
+      }
+
+      namespace_has_policy(namespace) if {
+        some file in input
+        file.contents.kind == "NetworkPolicy"
+        file.contents.metadata.namespace == namespace
+      }
+  privileged:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind in {"Deployment", "StatefulSet", "DaemonSet", "Pod"}
+        some container in object.get(input.spec, ["template", "spec", "containers"], [])
+        container.securityContext.privileged == true
+        name := input.metadata.name
+        msg := sprintf("%s/%s: privileged container %s", [input.kind, name, container.name])
+      }
+  run_as_root:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind in {"Deployment", "StatefulSet", "DaemonSet"}
+        not input.spec.template.spec.securityContext.runAsNonRoot
+        msg := sprintf("%s/%s: pods must set runAsNonRoot", [input.kind, input.metadata.name])
+      }
+  automount:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind in {"Deployment", "StatefulSet", "DaemonSet"}
+        not input.spec.template.spec.automountServiceAccountToken == false
+        name := input.metadata.name
+        msg := sprintf("%s/%s: disable automountServiceAccountToken", [input.kind, name])
+      }
+  cluster_admin:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind == "ClusterRoleBinding"
+        input.roleRef.name == "cluster-admin"
+        some subject in input.subjects
+        subject.kind == "ServiceAccount"
+        name := input.metadata.name
+        msg := sprintf("%s: binds cluster-admin to ServiceAccount %s", [name, subject.name])
+      }
+  rbac_wildcard:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind in {"Role", "ClusterRole"}
+        some rule in input.rules
+        "*" in rule.verbs
+        msg := sprintf("%s/%s: wildcard RBAC verbs", [input.kind, input.metadata.name])
+      }
+  secrets_scope:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind in {"Role", "ClusterRole"}
+        some rule in input.rules
+        some resource in rule.resources
+        resource in {"secrets", "*"}
+        not rule.resourceNames
+        msg := sprintf("%s/%s: unscoped secrets access", [input.kind, input.metadata.name])
+      }
+  public_service:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind == "Service"
+        input.spec.type in {"LoadBalancer", "NodePort"}
+        msg := sprintf("%s: Service exposed as %s", [input.metadata.name, input.spec.type])
+      }
+  ingress_tls:
+    target: kubernetes
+    input: document
+    source: |-
+      deny contains msg if {
+        input.kind == "Ingress"
+        not input.spec.tls
+        msg := sprintf("%s: Ingress must terminate TLS", [input.metadata.name])
+      }
+
+flags:
+  public_function_url:
+    terraform: function_url
+    rego: function_url
+  wildcard_iam_action:
+    terraform: least_privilege
+    rego: wildcard_action
+  iam_privilege_escalation:
+    terraform: least_privilege
+    rego: escalation
+  wildcard_iam_resource:
+    terraform: least_privilege
+    rego: wildcard_resource
+  public_bucket:
+    terraform: public_bucket
+    rego: public_bucket
+  public_database:
+    terraform: public_db
+    rego: public_db
+  open_security_group:
+    terraform: open_sg
+    rego: open_sg
+  open_database_port:
+    terraform: open_sg
+    rego: open_sg
+  public_load_balancer:
+    terraform: public_lb
+    rego: public_lb
+  public_instance:
+    terraform: public_instance
+    rego: public_instance
+  unencrypted_storage:
+    terraform: unencrypted
+    rego: unencrypted
+  missing_network_policy:
+    rego: netpol
+    k8s: default_deny
+  privileged_container:
+    rego: privileged
+    k8s: hardened_pod
+  runs_as_root:
+    rego: run_as_root
+    k8s: hardened_pod
+  automount_sa_token:
+    rego: automount
+    k8s: hardened_pod
+  cluster_admin:
+    rego: cluster_admin
+    k8s: scoped_rbac
+  rbac_wildcard:
+    rego: rbac_wildcard
+    k8s: scoped_rbac
+  rbac_secrets_access:
+    rego: secrets_scope
+    k8s: secrets_scope
+  public_service:
+    rego: public_service
+    k8s: internal_service
+  public_ingress:
+    rego: ingress_tls
+    k8s: ingress_tls
+
+tf_k8s_bridge: |-
+  # Apply the Kubernetes fix through Terraform (hashicorp/kubernetes)
+  resource "kubernetes_manifest" "blastradius_remediation" {
+    for_each = {
+      for idx, doc in split("\n---\n", file("${path.module}/remediation.yaml")) :
+      idx => yamldecode(doc)
+    }
+    manifest = each.value
+  }
+k8s_not_applicable: '# No Kubernetes objects on this attack path.'
+rego_fallback: |-
+  warn contains msg if {
+    false
+    msg := "no policy-relevant risk flags on this path"
+  }

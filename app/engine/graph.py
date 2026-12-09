@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from app.engine.catalog import load_heuristics
 from app.schemas import (
     Category,
     Exposure,
@@ -13,48 +14,18 @@ from app.schemas import (
     Severity,
 )
 
+_HEURISTICS = load_heuristics()
+
 CATEGORY_BASE_RISK: dict[str, int] = {
-    "secret": 40,  # nosec B105 - resource category key
-    "database": 40,
-    "iam": 35,
-    "k8s_rbac": 30,
-    "storage": 30,
-    "compute": 20,
-    "k8s_workload": 20,
-    "ingress": 20,
-    "network": 10,
+    category: weight for category, weight in _HEURISTICS.category_base_risk.items()
 }
-
-EXPOSURE_RISK: dict[str, int] = {"public": 25, "internal": 5, "restricted": 0}
-
-FLAG_WEIGHTS: dict[str, int] = {
-    "cluster_admin": 35,
-    "iam_privilege_escalation": 30,
-    "public_database": 30,
-    "public_bucket": 25,
-    "open_database_port": 35,
-    "privileged_container": 25,
-    "wildcard_iam_action": 20,
-    "rbac_wildcard": 20,
-    "public_function_url": 20,
-    "rbac_secrets_access": 15,
-    "open_security_group": 15,
-    "missing_network_policy": 15,
-    "wildcard_iam_resource": 10,
-    "runs_as_root": 10,
-    "automount_sa_token": 10,  # nosec B105 - risk flag name
-    "unencrypted_storage": 10,
-    "public_load_balancer": 10,
-    "public_service": 10,
-    "public_ingress": 10,
-    "public_instance": 10,
+EXPOSURE_RISK: dict[str, int] = {
+    exposure: weight for exposure, weight in _HEURISTICS.exposure_risk.items()
 }
-
-SENSITIVE_CATEGORIES: frozenset[str] = frozenset(
-    {"iam", "database", "storage", "secret"}
-)
-
-NON_ATTACK_RELATIONS: frozenset[str] = frozenset({"depends_on"})
+FLAG_WEIGHTS: dict[str, int] = dict(_HEURISTICS.flag_weights)
+DEFAULT_FLAG_WEIGHT: int = _HEURISTICS.default_flag_weight
+SENSITIVE_CATEGORIES: frozenset[str] = frozenset(_HEURISTICS.sensitive_categories)
+NON_ATTACK_RELATIONS: frozenset[str] = frozenset(_HEURISTICS.non_attack_relations)
 
 
 @dataclass
@@ -90,7 +61,7 @@ def severity_for(score: int) -> Severity:
 def risk_score_for(draft: NodeDraft) -> int:
     """Compute a deterministic, capped 0-100 risk score for a node draft."""
     score = CATEGORY_BASE_RISK[draft.category] + EXPOSURE_RISK[draft.exposure]
-    score += sum(FLAG_WEIGHTS.get(code, 5) for code in draft.flags)
+    score += sum(FLAG_WEIGHTS.get(code, DEFAULT_FLAG_WEIGHT) for code in draft.flags)
     return min(100, score)
 
 

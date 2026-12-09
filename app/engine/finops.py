@@ -1,79 +1,54 @@
 """Deterministic, offline (``$0`` API) monthly FinOps estimator.
 
-Prices are static us-east-1 on-demand list prices (USD) so every estimate is
+Prices are static us-east-1 on-demand list prices (USD) loaded from the
+versioned ``app/catalogs/finops_pricing.yaml`` catalog, so every estimate is
 reproducible without calling AWS Pricing APIs.
 """
 
 from collections.abc import Callable
 
+from app.engine.catalog import (
+    EC2_FALLBACK_TYPE,
+    RDS_FALLBACK_CLASS,
+    RIGHTSIZE_FLOOR,
+    load_pricing,
+)
 from app.schemas import FinOpsDriver, FinOpsSummary, GraphNode
 
-HOURS_PER_MONTH = 730.0
+_PRICING = load_pricing()
+_RATES = _PRICING.rates
+
 TOP_DRIVERS = 5
 
-NAT_HOURLY = 0.045
-NAT_DATA_GB = 100.0
-NAT_DATA_PER_GB = 0.045
-ALB_HOURLY = 0.0225
-ALB_LCU_MONTHLY = 5.84
-NLB_HOURLY = 0.0225
-EIP_MONTHLY = 3.65
-SECRET_MONTHLY = 0.40
-KMS_MONTHLY = 1.00
-S3_ASSUMED_GB = 500.0
-S3_GB_MONTH = 0.023
-RDS_GP_GB_MONTH = 0.115
-LAMBDA_INVOCATIONS = 1_000_000
-LAMBDA_AVG_SECONDS = 0.2
-LAMBDA_GB_SECOND = 0.0000166667
-LAMBDA_REQUEST_PER_MILLION = 0.20
-K8S_LB_MONTHLY = 18.25
-K8S_VCPU_MONTH = 23.07
-K8S_GIB_MONTH = 3.10
+HOURS_PER_MONTH: float = _RATES.hours_per_month
+NAT_HOURLY: float = _RATES.nat_hourly
+NAT_DATA_GB: float = _RATES.nat_data_gb
+NAT_DATA_PER_GB: float = _RATES.nat_data_per_gb
+ALB_HOURLY: float = _RATES.alb_hourly
+ALB_LCU_MONTHLY: float = _RATES.alb_lcu_monthly
+NLB_HOURLY: float = _RATES.nlb_hourly
+EIP_MONTHLY: float = _RATES.eip_monthly
+SECRET_MONTHLY: float = _RATES.secret_monthly
+KMS_MONTHLY: float = _RATES.kms_monthly
+S3_ASSUMED_GB: float = _RATES.s3_assumed_gb
+S3_GB_MONTH: float = _RATES.s3_gb_month
+RDS_GP_GB_MONTH: float = _RATES.rds_gp_gb_month
+LAMBDA_INVOCATIONS: int = _RATES.lambda_invocations
+LAMBDA_AVG_SECONDS: float = _RATES.lambda_avg_seconds
+LAMBDA_GB_SECOND: float = _RATES.lambda_gb_second
+LAMBDA_REQUEST_PER_MILLION: float = _RATES.lambda_request_per_million
+K8S_LB_MONTHLY: float = _RATES.k8s_lb_monthly
+K8S_VCPU_MONTH: float = _RATES.k8s_vcpu_month
+K8S_GIB_MONTH: float = _RATES.k8s_gib_month
 
-RDS_HOURLY: dict[str, float] = {
-    "db.t3.micro": 0.017,
-    "db.t3.small": 0.034,
-    "db.t3.medium": 0.068,
-    "db.t3.large": 0.136,
-    "db.m5.large": 0.171,
-    "db.m5.xlarge": 0.342,
-    "db.m5.2xlarge": 0.684,
-    "db.m5.4xlarge": 1.368,
-    "db.r6g.large": 0.225,
-    "db.r6g.xlarge": 0.449,
-    "db.r6g.2xlarge": 0.899,
-    "db.r6g.4xlarge": 1.798,
-    "db.r6g.8xlarge": 3.596,
-}
+RDS_HOURLY: dict[str, float] = dict(_PRICING.rds_hourly)
+EC2_HOURLY: dict[str, float] = dict(_PRICING.ec2_hourly)
+SIZE_LADDER: tuple[str, ...] = _PRICING.size_ladder
 
-EC2_HOURLY: dict[str, float] = {
-    "t3.micro": 0.0104,
-    "t3.small": 0.0208,
-    "t3.medium": 0.0416,
-    "t3.large": 0.0832,
-    "m5.large": 0.096,
-    "m5.xlarge": 0.192,
-    "m5.2xlarge": 0.384,
-    "c5.xlarge": 0.17,
-    "r6g.xlarge": 0.2016,
-}
-
-SIZE_LADDER: tuple[str, ...] = (
-    "micro",
-    "small",
-    "medium",
-    "large",
-    "xlarge",
-    "2xlarge",
-    "4xlarge",
-    "8xlarge",
-)
-
-RDS_RIGHTSIZE_FROM = "2xlarge"
-SAVINGS_PLAN_RATE = 0.28
-GRAVITON_LAMBDA_RATE = 0.20
-S3_TIERING_RATE = 0.30
+RDS_RIGHTSIZE_FROM: str = _PRICING.rds_rightsize_from
+SAVINGS_PLAN_RATE: float = _RATES.savings_plan_rate
+GRAVITON_LAMBDA_RATE: float = _RATES.graviton_lambda_rate
+S3_TIERING_RATE: float = _RATES.s3_tiering_rate
 
 
 def _meta_float(node: GraphNode, key: str, default: float) -> float:
@@ -84,7 +59,7 @@ def _meta_float(node: GraphNode, key: str, default: float) -> float:
 
 
 def _rds_hourly(instance_class: str) -> float:
-    return RDS_HOURLY.get(instance_class, RDS_HOURLY["db.t3.medium"])
+    return RDS_HOURLY.get(instance_class, RDS_HOURLY[RDS_FALLBACK_CLASS])
 
 
 def _rds_cost(node: GraphNode) -> float:
@@ -96,8 +71,9 @@ def _rds_cost(node: GraphNode) -> float:
 
 
 def _ec2_cost(node: GraphNode) -> float:
-    instance_type = str(node.metadata.get("instance_type", "t3.medium"))
-    return EC2_HOURLY.get(instance_type, EC2_HOURLY["t3.medium"]) * HOURS_PER_MONTH
+    instance_type = str(node.metadata.get("instance_type", EC2_FALLBACK_TYPE))
+    fallback = EC2_HOURLY[EC2_FALLBACK_TYPE]
+    return EC2_HOURLY.get(instance_type, fallback) * HOURS_PER_MONTH
 
 
 def _lambda_cost(node: GraphNode) -> float:
@@ -183,7 +159,7 @@ def downsized_class(instance_class: str, steps: int = 2) -> str | None:
     family, _, size = instance_class.rpartition(".")
     if size not in SIZE_LADDER:
         return None
-    index = max(SIZE_LADDER.index(size) - steps, SIZE_LADDER.index("large"))
+    index = max(SIZE_LADDER.index(size) - steps, SIZE_LADDER.index(RIGHTSIZE_FLOOR))
     candidate = f"{family}.{SIZE_LADDER[index]}"
     if candidate == instance_class or candidate not in RDS_HOURLY:
         return None

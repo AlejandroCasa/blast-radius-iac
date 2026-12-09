@@ -1,0 +1,117 @@
+# Hardened counterpart of exposed_k8s_pod_cluster_admin.yaml: every exported
+# blastradius.kubernetes(.combined) policy must pass these manifests.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: reporting-public
+  namespace: reporting
+  annotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["reports.example.com"]
+      secretName: reporting-tls
+  rules:
+    - host: reports.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: reporting-api
+                port:
+                  number: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting-api
+  namespace: reporting
+spec:
+  type: ClusterIP
+  selector:
+    app: reporting-api
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-api
+  namespace: reporting
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: reporting-api
+  template:
+    metadata:
+      labels:
+        app: reporting-api
+    spec:
+      serviceAccountName: reporting-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: registry.example.com/reporting-api:1.4.2
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reporting-sa
+  namespace: reporting
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reporting-readonly
+  namespace: reporting
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["reporting-runtime-config"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reporting-readonly
+  namespace: reporting
+subjects:
+  - kind: ServiceAccount
+    name: reporting-sa
+    namespace: reporting
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reporting-readonly
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: reporting
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]

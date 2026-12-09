@@ -1,0 +1,66 @@
+# BlastRadius-IaC attack-path and risk-scoring heuristics.
+#
+# Node risk score = category_base_risk + exposure_risk + sum(flag_weights),
+# capped at 100. Flags missing from ``flag_weights`` add ``default_flag_weight``.
+version: "1.0.0"
+
+category_base_risk:
+  secret: 40
+  database: 40
+  iam: 35
+  k8s_rbac: 30
+  storage: 30
+  compute: 20
+  k8s_workload: 20
+  ingress: 20
+  network: 10
+
+exposure_risk:
+  public: 25
+  internal: 5
+  restricted: 0
+
+default_flag_weight: 5
+
+flag_weights:
+  cluster_admin: 35
+  iam_privilege_escalation: 30
+  public_database: 30
+  public_bucket: 25
+  open_database_port: 35
+  privileged_container: 25
+  wildcard_iam_action: 20
+  rbac_wildcard: 20
+  public_function_url: 20
+  rbac_secrets_access: 15
+  open_security_group: 15
+  missing_network_policy: 15
+  wildcard_iam_resource: 10
+  runs_as_root: 10
+  automount_sa_token: 10
+  unencrypted_storage: 10
+  public_load_balancer: 10
+  public_service: 10
+  public_ingress: 10
+  public_instance: 10
+
+# Crown-jewel targets that terminate attack paths.
+sensitive_categories:
+  - iam
+  - database
+  - storage
+  - secret
+
+# Edge relations that never count as attack vectors.
+non_attack_relations:
+  - depends_on
+
+scoring:
+  depth_decay: 0.85
+  critical_asset_bonus: 8
+  public_origin_bonus: 10
+  max_attack_paths: 12
+  path_score_bonus:
+    critical: 6
+    high: 3
+    medium: 1

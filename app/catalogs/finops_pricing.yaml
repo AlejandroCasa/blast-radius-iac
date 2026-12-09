@@ -1,0 +1,73 @@
+# BlastRadius-IaC offline FinOps pricing catalog.
+#
+# Static us-east-1 on-demand list prices (USD) so every estimate is
+# reproducible without calling the AWS Pricing API.
+version: "1.0.0"
+currency: USD
+region: us-east-1
+
+rates:
+  hours_per_month: 730.0
+  nat_hourly: 0.045
+  nat_data_gb: 100.0
+  nat_data_per_gb: 0.045
+  alb_hourly: 0.0225
+  alb_lcu_monthly: 5.84
+  nlb_hourly: 0.0225
+  eip_monthly: 3.65
+  secret_monthly: 0.40
+  kms_monthly: 1.00
+  s3_assumed_gb: 500.0
+  s3_gb_month: 0.023
+  rds_gp_gb_month: 0.115
+  lambda_invocations: 1000000
+  lambda_avg_seconds: 0.2
+  lambda_gb_second: 0.0000166667
+  lambda_request_per_million: 0.20
+  k8s_lb_monthly: 18.25
+  k8s_vcpu_month: 23.07
+  k8s_gib_month: 3.10
+  savings_plan_rate: 0.28
+  graviton_lambda_rate: 0.20
+  s3_tiering_rate: 0.30
+
+# Unknown classes fall back to db.t3.medium / t3.medium.
+rds_hourly:
+  db.t3.micro: 0.017
+  db.t3.small: 0.034
+  db.t3.medium: 0.068
+  db.t3.large: 0.136
+  db.m5.large: 0.171
+  db.m5.xlarge: 0.342
+  db.m5.2xlarge: 0.684
+  db.m5.4xlarge: 1.368
+  db.r6g.large: 0.225
+  db.r6g.xlarge: 0.449
+  db.r6g.2xlarge: 0.899
+  db.r6g.4xlarge: 1.798
+  db.r6g.8xlarge: 3.596
+
+ec2_hourly:
+  t3.micro: 0.0104
+  t3.small: 0.0208
+  t3.medium: 0.0416
+  t3.large: 0.0832
+  m5.large: 0.096
+  m5.xlarge: 0.192
+  m5.2xlarge: 0.384
+  c5.xlarge: 0.17
+  r6g.xlarge: 0.2016
+
+# Instance sizes from smallest to largest, used for right-sizing hints.
+size_ladder:
+  - micro
+  - small
+  - medium
+  - large
+  - xlarge
+  - 2xlarge
+  - 4xlarge
+  - 8xlarge
+
+# RDS classes at or above this size get a right-sizing hint.
+rds_rightsize_from: 2xlarge

@@ -1,0 +1,42 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {"address": "aws_lambda_function.api", "mode": "managed", "type": "aws_lambda_function", "name": "api", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"function_name": "orders-api", "runtime": "python3.12", "memory_size": 256, "architectures": ["arm64"]}, "sensitive_values": {}},
+        {"address": "aws_lambda_function_url.api", "mode": "managed", "type": "aws_lambda_function_url", "name": "api", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"authorization_type": "AWS_IAM"}, "sensitive_values": {}},
+        {"address": "aws_iam_role.lambda", "mode": "managed", "type": "aws_iam_role", "name": "lambda", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"name": "orders-api-lambda"}, "sensitive_values": {}},
+        {"address": "aws_iam_role_policy.lambda_scoped", "mode": "managed", "type": "aws_iam_role_policy", "name": "lambda_scoped", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"name": "orders-api-scoped", "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::orders-data/app/*\"]}]}"}, "sensitive_values": {}},
+        {"address": "aws_s3_bucket.data", "mode": "managed", "type": "aws_s3_bucket", "name": "data", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"bucket": "orders-data"}, "sensitive_values": {}},
+        {"address": "aws_s3_bucket_public_access_block.data", "mode": "managed", "type": "aws_s3_bucket_public_access_block", "name": "data", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"block_public_acls": true, "block_public_policy": true, "ignore_public_acls": true, "restrict_public_buckets": true}, "sensitive_values": {}},
+        {"address": "aws_security_group.db", "mode": "managed", "type": "aws_security_group", "name": "db", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 1, "values": {"name": "orders-db", "ingress": [{"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": [], "ipv6_cidr_blocks": [], "security_groups": ["sg-0app"], "self": false, "description": "App tier only"}]}, "sensitive_values": {}},
+        {"address": "aws_db_instance.orders", "mode": "managed", "type": "aws_db_instance", "name": "orders", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 2, "values": {"identifier": "orders", "engine": "postgres", "instance_class": "db.t3.medium", "allocated_storage": 50, "multi_az": false, "publicly_accessible": false, "storage_encrypted": true}, "sensitive_values": {}},
+        {"address": "aws_lb.internal", "mode": "managed", "type": "aws_lb", "name": "internal", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 0, "values": {"name": "orders-internal", "internal": true, "load_balancer_type": "application"}, "sensitive_values": {}},
+        {"address": "aws_instance.worker", "mode": "managed", "type": "aws_instance", "name": "worker", "provider_name": "registry.terraform.io/hashicorp/aws", "schema_version": 1, "values": {"instance_type": "t3.small", "associate_public_ip_address": false}, "sensitive_values": {}}
+      ]
+    }
+  },
+  "resource_changes": [
+    {"address": "aws_lambda_function.api", "mode": "managed", "type": "aws_lambda_function", "name": "api", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"function_name": "orders-api", "runtime": "python3.12", "memory_size": 256, "architectures": ["arm64"]}, "after_unknown": {"arn": true}}},
+    {"address": "aws_lambda_function_url.api", "mode": "managed", "type": "aws_lambda_function_url", "name": "api", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"authorization_type": "AWS_IAM"}, "after_unknown": {"function_url": true}}},
+    {"address": "aws_iam_role.lambda", "mode": "managed", "type": "aws_iam_role", "name": "lambda", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"name": "orders-api-lambda"}, "after_unknown": {"arn": true}}},
+    {"address": "aws_iam_role_policy.lambda_scoped", "mode": "managed", "type": "aws_iam_role_policy", "name": "lambda_scoped", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"name": "orders-api-scoped", "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::orders-data/app/*\"]}]}"}, "after_unknown": {}}},
+    {"address": "aws_s3_bucket.data", "mode": "managed", "type": "aws_s3_bucket", "name": "data", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"bucket": "orders-data"}, "after_unknown": {"id": true, "arn": true}}},
+    {"address": "aws_s3_bucket_public_access_block.data", "mode": "managed", "type": "aws_s3_bucket_public_access_block", "name": "data", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"block_public_acls": true, "block_public_policy": true, "ignore_public_acls": true, "restrict_public_buckets": true}, "after_unknown": {"bucket": true}}},
+    {"address": "aws_security_group.db", "mode": "managed", "type": "aws_security_group", "name": "db", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"name": "orders-db"}, "after_unknown": {"id": true}}},
+    {"address": "aws_db_instance.orders", "mode": "managed", "type": "aws_db_instance", "name": "orders", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"identifier": "orders", "publicly_accessible": false, "storage_encrypted": true}, "after_unknown": {"arn": true}}},
+    {"address": "aws_lb.internal", "mode": "managed", "type": "aws_lb", "name": "internal", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"name": "orders-internal", "internal": true}, "after_unknown": {"arn": true}}},
+    {"address": "aws_instance.worker", "mode": "managed", "type": "aws_instance", "name": "worker", "provider_name": "registry.terraform.io/hashicorp/aws", "change": {"actions": ["create"], "before": null, "after": {"instance_type": "t3.small", "associate_public_ip_address": false}, "after_unknown": {"id": true}}}
+  ],
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {"address": "aws_lambda_function_url.api", "mode": "managed", "type": "aws_lambda_function_url", "name": "api", "provider_config_key": "aws", "expressions": {"function_name": {"references": ["aws_lambda_function.api.function_name", "aws_lambda_function.api"]}}, "schema_version": 0},
+        {"address": "aws_iam_role_policy.lambda_scoped", "mode": "managed", "type": "aws_iam_role_policy", "name": "lambda_scoped", "provider_config_key": "aws", "expressions": {"role": {"references": ["aws_iam_role.lambda.id", "aws_iam_role.lambda"]}}, "schema_version": 0},
+        {"address": "aws_s3_bucket_public_access_block.data", "mode": "managed", "type": "aws_s3_bucket_public_access_block", "name": "data", "provider_config_key": "aws", "expressions": {"bucket": {"references": ["aws_s3_bucket.data.id", "aws_s3_bucket.data"]}}, "schema_version": 0},
+        {"address": "aws_db_instance.orders", "mode": "managed", "type": "aws_db_instance", "name": "orders", "provider_config_key": "aws", "expressions": {"vpc_security_group_ids": {"references": ["aws_security_group.db.id", "aws_security_group.db"]}}, "schema_version": 2}
+      ]
+    }
+  }
+}

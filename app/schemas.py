@@ -282,3 +282,49 @@ class DiffResponse(BaseModel):
     base: AnalysisResult
     head: AnalysisResult
     diff: GraphDiffResult
+
+
+# --------------------------------------------------------------------------- #
+# Declarative catalogs & OPA/Rego policy export
+# --------------------------------------------------------------------------- #
+
+RegoExportTarget = Literal["all", "terraform", "kubernetes"]
+RegoInputMode = Literal["document", "combined"]
+RegoModuleName = Literal[
+    "terraform.rego", "kubernetes.rego", "kubernetes_combined.rego"
+]
+
+
+class CatalogInfo(BaseModel):
+    """Version and entry counts of one packaged YAML catalog."""
+
+    name: str
+    file: str
+    version: str
+    counts: dict[str, int]
+
+
+class CatalogMetadata(BaseModel):
+    """Every packaged catalog that drives scoring, FinOps, and remediation."""
+
+    catalogs: list[CatalogInfo]
+
+
+class RegoPolicyFile(BaseModel):
+    """One Rego v1 module of an exported Conftest policy bundle."""
+
+    filename: RegoModuleName
+    package: str
+    input_mode: RegoInputMode
+    rule_ids: list[str]
+    conftest_command: str
+    content: str
+
+
+class RegoBundle(BaseModel):
+    """A deterministic Conftest policy bundle generated from the catalog."""
+
+    target: RegoExportTarget
+    scenario_id: str | None
+    catalog_version: str
+    files: list[RegoPolicyFile]

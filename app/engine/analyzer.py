@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from app.engine.catalog import load_heuristics
 from app.engine.finops import apply_costs, summarize_finops
 from app.engine.graph import is_sensitive, node_flags
 from app.engine.hcl_parser import parse_terraform_hcl
@@ -24,11 +25,15 @@ from app.schemas import (
     SourceFormat,
 )
 
-DEPTH_DECAY = 0.85
-CRITICAL_ASSET_BONUS = 8
-PUBLIC_ORIGIN_BONUS = 10
-MAX_ATTACK_PATHS = 12
-PATH_SCORE_BONUS: dict[str, int] = {"critical": 6, "high": 3, "medium": 1}
+_SCORING = load_heuristics().scoring
+
+DEPTH_DECAY: float = _SCORING.depth_decay
+CRITICAL_ASSET_BONUS: int = _SCORING.critical_asset_bonus
+PUBLIC_ORIGIN_BONUS: int = _SCORING.public_origin_bonus
+MAX_ATTACK_PATHS: int = _SCORING.max_attack_paths
+PATH_SCORE_BONUS: dict[str, int] = {
+    severity: bonus for severity, bonus in _SCORING.path_score_bonus.items()
+}
 SEVERITY_RANK: dict[str, int] = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 TERRAFORM_KEYS: tuple[str, ...] = (
     "planned_values",

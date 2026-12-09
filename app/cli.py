@@ -1,4 +1,7 @@
-"""Zero-server deterministic CLI: ``blast-radius check <target>``.
+"""Zero-server deterministic CLI.
+
+* ``blast-radius check <target>`` - analyze IaC and enforce CI gates.
+* ``blast-radius export-rego`` - export catalog OPA/Rego policies for Conftest.
 
 Exit codes:
 
@@ -23,10 +26,19 @@ from app.engine.analyzer import analyze_payload
 from app.engine.diff import diff_analyses
 from app.engine.gates import GateOutcome, GateThresholds, evaluate_gates, gates_passed
 from app.engine.hybrid import analyze_hybrid
+from app.engine.rego_exporter import (
+    export_for_analysis,
+    export_rego_bundle,
+    render_stdout,
+    write_bundle,
+)
 from app.engine.sarif import render_sarif_json
+from app.engine.scenarios import UnknownScenarioError, analyze_scenario
 from app.schemas import (
     AnalysisResult,
     GraphDiffResult,
+    RegoBundle,
+    RegoExportTarget,
     RequestFormat,
     SnapshotDetail,
     TerraformFormat,
@@ -40,6 +52,7 @@ PROG = "blast-radius"
 FORMATS: tuple[str, ...] = get_args(RequestFormat)
 TERRAFORM_FORMATS: tuple[str, ...] = get_args(TerraformFormat)
 OUTPUTS: tuple[str, ...] = ("text", "json", "sarif")
+REGO_TARGETS: tuple[str, ...] = get_args(RegoExportTarget)
 
 
 class CliError(ValueError):
@@ -145,7 +158,26 @@ def build_parser() -> argparse.ArgumentParser:
     _add_input_args(check)
     _add_gate_args(check)
     _add_output_args(check)
+    _add_export_parser(commands)
     return parser
+
+
+def _add_export_parser(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    export = commands.add_parser(
+        "export-rego", help="export catalog OPA/Rego policies for Conftest"
+    )
+    export.add_argument("--target", choices=REGO_TARGETS, default="all")
+    scope = export.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--scenario", metavar="ID", help="limit to a built-in scenario's risk flags"
+    )
+    scope.add_argument("--input", metavar="PATH", help="limit to an IaC file's flags")
+    export.add_argument("--format", choices=FORMATS, default="auto")
+    export.add_argument(
+        "--output-dir", metavar="DIR", help="write *.rego modules (default: stdout)"
+    )
 
 
 def validate_args(args: argparse.Namespace) -> None:
@@ -327,20 +359,60 @@ def emit(report: CheckReport, args: argparse.Namespace, out: TextIO) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# export-rego
+# --------------------------------------------------------------------------- #
+
+
+def export_bundle(args: argparse.Namespace) -> RegoBundle:
+    """Bundle for ``export-rego``: full catalog, a scenario, or an IaC file."""
+    target = cast(RegoExportTarget, args.target)
+    if args.scenario is not None:
+        try:
+            return export_for_analysis(analyze_scenario(args.scenario), target)
+        except UnknownScenarioError as exc:
+            raise CliError(f"unknown scenario: {args.scenario}") from exc
+    if args.input is not None:
+        name = default_name(args.input)
+        payload = read_source(args.input)
+        result = analyze_payload(payload, cast(RequestFormat, args.format), name)
+        return export_for_analysis(result, target)
+    return export_rego_bundle(target)
+
+
+def run_export(args: argparse.Namespace) -> int:
+    """Write the bundle to ``--output-dir`` (one file per module) or stdout."""
+    bundle = export_bundle(args)
+    if not bundle.files:
+        print(f"{PROG}: warning: no policy rules match this scope", file=sys.stderr)
+        return EXIT_OK
+    if args.output_dir is None:
+        sys.stdout.write(render_stdout(bundle))
+        return EXIT_OK
+    for path in write_bundle(bundle, Path(args.output_dir)):
+        sys.stdout.write(f"wrote {path}\n")
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- #
 # Entrypoint
 # --------------------------------------------------------------------------- #
+
+
+def _check(args: argparse.Namespace) -> int:
+    report = run_check(args)
+    emit(report, args, sys.stdout)
+    return EXIT_OK if report.passed else EXIT_GATE_FAILED
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a deterministic exit code."""
     args = build_parser().parse_args(argv)
+    command = run_export if args.command == "export-rego" else _check
     try:
-        report = run_check(args)
-        emit(report, args, sys.stdout)
+        return command(args)
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"{PROG}: error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    return EXIT_OK if report.passed else EXIT_GATE_FAILED
 
 
 if __name__ == "__main__":

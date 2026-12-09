@@ -3,10 +3,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import PlainTextResponse
 
 from app.engine.analyzer import analyze_payload
+from app.engine.catalog import catalog_metadata
 from app.engine.diff import diff_analyses
 from app.engine.hybrid import analyze_hybrid
+from app.engine.rego_exporter import export_for_analysis, export_rego_bundle
 from app.engine.scenarios import (
     UnknownScenarioError,
     analyze_scenario,
@@ -17,11 +20,15 @@ from app.schemas import (
     AnalysisResult,
     AnalyzeRequest,
     BlastRadiusImpact,
+    CatalogMetadata,
     DemoScenarioSummary,
     DiffRequest,
     DiffResponse,
     DiffSample,
     HybridAnalyzeRequest,
+    RegoBundle,
+    RegoExportTarget,
+    RegoModuleName,
     RequestFormat,
     SnapshotDetail,
     SnapshotSummary,
@@ -31,6 +38,14 @@ from app.store import DEFAULT_LIST_LIMIT, SnapshotStore, get_snapshot_store
 router = APIRouter(prefix="/api/v1", tags=["engine"])
 
 Store = Annotated[SnapshotStore, Depends(get_snapshot_store)]
+ScenarioScope = Annotated[
+    str | None,
+    Query(
+        min_length=1,
+        max_length=120,
+        description="Limit the bundle to the risk flags of a built-in scenario.",
+    ),
+]
 
 
 def _analyze_or_400(
@@ -178,6 +193,47 @@ def _diff_inline(request: DiffRequest) -> DiffResponse:
 def get_diff_sample() -> DiffSample:
     """Built-in Before/After PR payload pair for a 1-click cockpit diff."""
     return load_pr_sample()
+
+
+@router.get("/catalog/metadata", response_model=CatalogMetadata)
+def get_catalog_metadata() -> CatalogMetadata:
+    """Versions and entry counts of the scoring, pricing, and remediation catalogs."""
+    return catalog_metadata()
+
+
+def _rego_bundle(target: RegoExportTarget, scenario_id: str | None) -> RegoBundle:
+    if scenario_id is None:
+        return export_rego_bundle(target)
+    return export_for_analysis(_scenario_or_404(scenario_id), target)
+
+
+@router.get("/policies/rego", response_model=RegoBundle)
+def get_rego_bundle(
+    scenario_id: ScenarioScope = None, target: RegoExportTarget = "all"
+) -> RegoBundle:
+    """Deterministic Rego v1 Conftest policy bundle generated from the catalog."""
+    return _rego_bundle(target, scenario_id)
+
+
+@router.get(
+    "/policies/rego/{filename}",
+    response_class=PlainTextResponse,
+    responses={
+        200: {"content": {"text/plain": {}}, "description": "Rego v1 module"},
+        404: {"description": "Module has no rules for the requested scope"},
+    },
+)
+def get_rego_module(
+    filename: RegoModuleName, scenario_id: ScenarioScope = None
+) -> PlainTextResponse:
+    """A single bundle module as ``text/plain``, ready to save as ``filename``."""
+    for policy in _rego_bundle("all", scenario_id).files:
+        if policy.filename == filename:
+            return PlainTextResponse(policy.content)
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"module '{filename}' has no rules for this scope",
+    )
 
 
 @router.post("/diff", response_model=DiffResponse)
