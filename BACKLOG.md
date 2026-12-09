@@ -9,7 +9,7 @@
 
 ### P1 — Deferred & Consolidated into W50
 - [x] `persistence/sqlite-snapshot-diff`: Consolidated into `W50` (`engine/sqlite-wal-and-graph-diff`, `feat/w50-p0-sprint`, `d95938e`, `2026-12-07`).
-- [ ] `remediation/opa-rego-exporter`: Consolidated into `W50` (`policy/declarative-catalog-and-verified-rego`).
+- [x] `remediation/opa-rego-exporter`: Consolidated into `W50` (`policy/declarative-catalog-and-verified-rego`, `feat/w50-p1-sprint`, `f56ae46`, `2026-12-09`).
 
 ## Sprint 2026-W50 (Engine Depth, CI/MCP Integration & Visual Product)
 
@@ -17,13 +17,13 @@
 - [x] `engine/sqlite-wal-and-graph-diff`: Implement SQLite WAL snapshot persistence (`app/store.py`, SHA-256 payload indexing) and structural graph diffing (`base` vs `head`) computing added/removed nodes, new/resolved attack paths, blast-radius delta, and FinOps cost delta. (`feat/w50-p0-sprint`, `d95938e`, `2026-12-07`)
 - [x] `engine/hybrid-irsa-linker-and-hcl2`: Implement cross-layer `hybrid` graph linking between Kubernetes (`ServiceAccount` IRSA/Workload Identity annotations, `Pod`) and Terraform AWS IAM roles, plus lightweight HCL2 (`.tf`) parsing fallback when `terraform show -json` is unavailable. (`feat/w50-p0-sprint`, `5f7bcc1`, `2026-12-07`)
 - [x] `cli/deterministic-check-and-sarif`: Expose a zero-server `blast-radius check` CLI entrypoint in `pyproject.toml` with configurable CI gates (`--max-blast-score`, `--fail-on-critical-path`, `--max-finops-delta`) and SARIF 2.1.0 output for GitHub Code Scanning. (`feat/w50-p0-sprint`, `76b1636`, `2026-12-07`)
-- [ ] `policy/declarative-catalog-and-verified-rego`: Externalize attack-path heuristics, FinOps pricing tables, and remediation templates into versioned YAML catalogs, and export deterministic OPA/Rego Conftest policies validated in tests (`opa check` / `conftest`).
+- [x] `policy/declarative-catalog-and-verified-rego`: Externalize attack-path heuristics, FinOps pricing tables, and remediation templates into versioned YAML catalogs, and export deterministic OPA/Rego Conftest policies validated in tests (`opa check` / `conftest`). (`feat/w50-p1-sprint`, `f56ae46`, `2026-12-09`)
 - [ ] `mcp/embedded-readonly-server`: Expose deterministic read-only MCP tools (`analyze_iac`, `simulate_compromise`, `diff_plans`, `export_rego`) over `stdio` / Streamable HTTP reusing `app/engine` and Pydantic v2 contracts (`$0/mes`, offline).
 
 ### Product & UX Objectives (5)
 - [x] `ui/pr-blast-diff-comparator`: Visual Before/After PR comparator in the cockpit highlighting closed attack paths (green), newly introduced paths (red), and monthly FinOps delta banner. (`feat/w50-p0-sprint`, `9cb62ca`, `2026-12-07`)
-- [ ] `ui/interactive-what-if-remediation`: Live "What-If" remediation toggles in the inspector (e.g., restrict `0.0.0.0/0`, scope `iam:*`, attach `NetworkPolicy`) that recalculate `blast_radius_score` and FinOps savings in real time.
-- [ ] `ui/cross-layer-identity-pivot-view`: Unified visualization of cross-layer attack chains (`Ingress -> Pod -> ServiceAccount/IRSA -> AWS IAM -> RDS/S3`) highlighting the exact identity pivot node.
+- [x] `ui/interactive-what-if-remediation`: Live "What-If" remediation toggles in the inspector (e.g., restrict `0.0.0.0/0`, scope `iam:*`, attach `NetworkPolicy`) that recalculate `blast_radius_score` and FinOps savings in real time. (`feat/w50-p1-sprint`, `f3aa0da`, `2026-12-09`)
+- [x] `ui/cross-layer-identity-pivot-view`: Unified visualization of cross-layer attack chains (`Ingress -> Pod -> ServiceAccount/IRSA -> AWS IAM -> RDS/S3`) highlighting the exact identity pivot node. (`feat/w50-p1-sprint`, `96ae654`, `2026-12-09`)
 - [ ] `export/pr-security-finops-brief`: 1-click and API export of an executive Markdown + embedded SVG brief ready for Pull Requests (risk summary, critical paths table, top cost drivers, collapsible HCL/Rego patches).
 - [ ] `scenarios/ai-infra-and-multicloud-catalog`: Expand built-in demo scenarios with high-impact modern patterns (exposed RAG/Vector DB + S3 bucket with Bedrock/Vertex role, unencrypted Terraform state + wildcard CI/CD OIDC, K8s GPU node pool FinOps spike).
 
