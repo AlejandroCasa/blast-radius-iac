@@ -16,6 +16,7 @@ from app.engine.scenarios import (
     UnknownScenarioError,
     analyze_scenario,
     list_scenarios,
+    load_hybrid_sample,
     load_pr_sample,
 )
 from app.engine.whatif import (
@@ -34,6 +35,7 @@ from app.schemas import (
     DiffResponse,
     DiffSample,
     HybridAnalyzeRequest,
+    HybridSample,
     RegoBundle,
     RegoExportTarget,
     RegoModuleName,
@@ -123,6 +125,12 @@ def analyze_hybrid_stack(request: HybridAnalyzeRequest) -> AnalysisResult:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
+
+
+@router.get("/hybrid/sample", response_model=HybridSample)
+def get_hybrid_sample() -> HybridSample:
+    """Built-in EKS IRSA stack for a 1-click cross-layer identity pivot view."""
+    return load_hybrid_sample()
 
 
 @router.post(

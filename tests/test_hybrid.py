@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.engine.analyzer import analyze_payload, detect_format
 from app.engine.graph import node_flags
@@ -21,13 +22,22 @@ from app.engine.hybrid import (
     resolve_terraform_format,
 )
 from app.engine.k8s_parser import k8s_id, parse_kubernetes_yaml, role_name_from_arn
+from app.engine.scenarios import list_scenarios, load_hybrid_sample
 from app.engine.terraform_parser import (
     TerraformPlanError,
     irsa_trust_subjects,
     parse_terraform_json,
 )
-from app.schemas import AnalysisResult, GraphEdge, GraphNode
+from app.main import app
+from app.schemas import (
+    AnalysisResult,
+    GraphEdge,
+    GraphNode,
+    HybridAnalyzeRequest,
+    HybridSample,
+)
 
+api_client = TestClient(app)
 FIXTURES = Path(__file__).parent / "fixtures"
 TF_HCL = (FIXTURES / "irsa_stack.tf").read_text(encoding="utf-8")
 K8S_YAML = (FIXTURES / "irsa_stack.yaml").read_text(encoding="utf-8")
@@ -439,6 +449,140 @@ def test_layer_parse_errors_propagate() -> None:
         analyze_hybrid('resource "a" "b" {', K8S_YAML)
     with pytest.raises(ValueError, match="no supported Kubernetes objects"):
         analyze_hybrid(TF_HCL, "kind: ConfigMap\nmetadata: {name: x}")
+
+
+# --------------------------------------------------------------------------- #
+# 1-click hybrid IRSA sample (GET /api/v1/hybrid/sample)
+# --------------------------------------------------------------------------- #
+
+SAMPLE_INGRESS = k8s_id("Ingress", "checkout", "checkout-public")
+SAMPLE_SA = k8s_id("ServiceAccount", "checkout", "orders-api")
+SAMPLE_ROLE = "aws_iam_role.orders_irsa"
+SAMPLE_BATCH_SA = k8s_id("ServiceAccount", "analytics", "report-runner")
+SAMPLE_BATCH_ROLE = "aws_iam_role.analytics_batch"
+
+
+@pytest.fixture(scope="module")
+def sample() -> HybridSample:
+    response = api_client.get("/api/v1/hybrid/sample")
+    assert response.status_code == 200
+    return HybridSample.model_validate(response.json())
+
+
+@pytest.fixture(scope="module")
+def sample_result(sample: HybridSample) -> AnalysisResult:
+    request = HybridAnalyzeRequest.model_validate(
+        sample.model_dump(include=set(HybridAnalyzeRequest.model_fields))
+    )
+    response = api_client.post("/api/v1/analyze/hybrid", json=request.model_dump())
+    assert response.status_code == 200
+    return AnalysisResult.model_validate(response.json())
+
+
+def test_hybrid_sample_is_a_valid_hybrid_request(sample: HybridSample) -> None:
+    assert sample == load_hybrid_sample()
+    assert sample.scenario_name == "hybrid-eks-irsa"
+    assert sample.terraform_format == "terraform_hcl"
+    assert 'resource "aws_iam_role" "orders_irsa"' in sample.terraform_payload
+    assert "eks.amazonaws.com/role-arn" in sample.kubernetes_payload
+    assert sample.title and sample.description
+    envelope = json.loads(sample.envelope_payload)
+    assert envelope == {
+        "terraform": sample.terraform_payload,
+        "kubernetes": sample.kubernetes_payload,
+        "terraform_format": "terraform_hcl",
+    }
+
+
+def test_hybrid_sample_is_not_a_catalog_scenario() -> None:
+    assert len(list_scenarios()) == 3
+    assert "hybrid-eks-irsa" not in {scenario.id for scenario in list_scenarios()}
+
+
+def _pivot_chain(result: AnalysisResult, target: str) -> list[str]:
+    return next(
+        path.nodes
+        for path in result.attack_paths
+        if path.nodes[0] == SAMPLE_INGRESS and path.nodes[-1] == target
+    )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "aws_s3_bucket.invoices",
+        "aws_db_instance.orders",
+        "aws_secretsmanager_secret.orders_db",
+    ],
+)
+def test_hybrid_sample_reaches_cloud_data_through_irsa(
+    sample_result: AnalysisResult, target: str
+) -> None:
+    assert sample_result.source_format == "hybrid"
+    nodes = _pivot_chain(sample_result, target)
+    pivot = nodes.index(SAMPLE_SA)
+    assert nodes[pivot + 1] == SAMPLE_ROLE
+    by_id = {node.id: node for node in sample_result.nodes}
+    assert [by_id[node_id].provider for node_id in nodes[: pivot + 1]] == [
+        "kubernetes"
+    ] * (pivot + 1)
+    assert {by_id[node_id].provider for node_id in nodes[pivot + 1 :]} == {"aws"}
+    path = next(p for p in sample_result.attack_paths if p.nodes == nodes)
+    assert f"{SAMPLE_SA}->{SAMPLE_ROLE}" in path.edges
+
+
+def test_hybrid_sample_marks_identity_pivots(sample_result: AnalysisResult) -> None:
+    by_id = {node.id: node for node in sample_result.nodes}
+    pivots = {
+        node.id for node in sample_result.nodes if node.metadata.get("identity_pivot")
+    }
+    assert pivots == {SAMPLE_SA, SAMPLE_ROLE, SAMPLE_BATCH_SA, SAMPLE_BATCH_ROLE}
+    assert by_id[SAMPLE_SA].metadata["irsa_role_name"] == "checkout-orders-irsa"
+    assert by_id[SAMPLE_BATCH_ROLE].metadata["irsa_subjects"] == (
+        "system:serviceaccount:analytics:*"
+    )
+    bridges = {
+        (edge.source, edge.target)
+        for edge in sample_result.edges
+        if edge.relation == "assumes" and edge.label == IRSA_LABEL
+    }
+    assert bridges == {(SAMPLE_SA, SAMPLE_ROLE), (SAMPLE_BATCH_SA, SAMPLE_BATCH_ROLE)}
+
+
+def test_hybrid_sample_envelope_matches_split_layers(
+    sample: HybridSample, sample_result: AnalysisResult
+) -> None:
+    response = api_client.post(
+        "/api/v1/analyze",
+        json={
+            "format": "hybrid",
+            "payload": sample.envelope_payload,
+            "scenario_name": sample.scenario_name,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == sample_result.model_dump(mode="json")
+
+
+def test_hybrid_sample_supports_whatif_replay(sample: HybridSample) -> None:
+    body = {
+        "payload": sample.envelope_payload,
+        "format": "hybrid",
+        "scenario_name": sample.scenario_name,
+    }
+    catalog = api_client.post("/api/v1/whatif", json={**body, "active_toggles": []})
+    assert catalog.status_code == 200
+    toggles = [toggle["id"] for toggle in catalog.json()["available_toggles"]]
+    assert "disable-sa-token-automount" in toggles
+    response = api_client.post(
+        "/api/v1/whatif",
+        json={**body, "active_toggles": ["disable-sa-token-automount"]},
+    )
+    assert response.status_code == 200
+    simulated = response.json()
+    assert simulated["simulated"]["source_format"] == "hybrid"
+    assert simulated["simulated_score"] < simulated["baseline_score"]
+    assert simulated["resolved_path_ids"]
 
 
 def test_detect_format_recognizes_hcl_and_keeps_yaml() -> None:

@@ -4,6 +4,7 @@ Each scenario payload lives in ``app/engine/fixtures`` and is analyzed through
 the exact same parsing pipeline as user-submitted payloads.
 """
 
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,7 @@ from app.schemas import (
     AnalysisResult,
     DemoScenarioSummary,
     DiffSample,
+    HybridSample,
     RequestFormat,
 )
 
@@ -141,4 +143,38 @@ def load_pr_sample() -> DiffSample:
         head_format="kubernetes_yaml",
         base_payload=load_payload(base),
         head_payload=head_payload,
+    )
+
+
+HYBRID_SAMPLE_TERRAFORM_FIXTURE = "hybrid_eks_irsa.tf"
+HYBRID_SAMPLE_KUBERNETES_FIXTURE = "hybrid_eks_irsa.yaml"
+HYBRID_SAMPLE_NAME = "hybrid-eks-irsa"
+
+
+def load_hybrid_sample() -> HybridSample:
+    """Built-in EKS IRSA stack: Ingress -> Pod -> ServiceAccount -> IAM -> data.
+
+    Deliberately kept out of ``SCENARIOS``: it is a loader sample for the
+    cross-layer identity pivot view, not a catalog scenario.
+    """
+    terraform = (FIXTURES_DIR / HYBRID_SAMPLE_TERRAFORM_FIXTURE).read_text("utf-8")
+    kubernetes = (FIXTURES_DIR / HYBRID_SAMPLE_KUBERNETES_FIXTURE).read_text("utf-8")
+    envelope = {
+        "terraform": terraform,
+        "kubernetes": kubernetes,
+        "terraform_format": "terraform_hcl",
+    }
+    return HybridSample(
+        title="Hybrid EKS IRSA: Ingress to IAM to RDS / S3",
+        description=(
+            "A public Ingress and a LoadBalancer Service front EKS workloads whose "
+            "ServiceAccounts federate into AWS IAM roles via IRSA (exact role-arn "
+            "annotation and a namespace-wide trust wildcard), reaching the orders "
+            "RDS instance, the invoices S3 bucket, and a Secrets Manager credential."
+        ),
+        scenario_name=HYBRID_SAMPLE_NAME,
+        terraform_format="terraform_hcl",
+        terraform_payload=terraform,
+        kubernetes_payload=kubernetes,
+        envelope_payload=json.dumps(envelope, indent=2),
     )

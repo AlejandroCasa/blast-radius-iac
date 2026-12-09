@@ -99,6 +99,10 @@
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5 6 8l3 2.5L14 4 M10.5 4H14v3.5" /></svg>
               <span>Attack Paths</span>
             </button>
+            <button type="button" class="tool tool-wide tool-pivot" data-action="toggle-pivots" aria-pressed="false" id="btn-toggle-pivots" title="No cross-layer identity pivots in this graph" disabled>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="8" r="2" /><path d="M5.5 8h5 M8 3.5v9" /></svg>
+              <span>Identity Pivots</span>
+            </button>
             <button type="button" class="tool tool-wide" data-action="clear" title="Clear selection">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
               <span>Clear</span>
@@ -127,6 +131,8 @@
           <span class="legend-item"><span class="swatch swatch-attack" aria-hidden="true"></span>Critical Attack Vector</span>
           <span class="legend-item"><span class="swatch swatch-blast" aria-hidden="true"></span>Blast Impact</span>
           <span class="legend-item"><span class="swatch swatch-internal" aria-hidden="true"></span>Internal</span>
+          <span class="legend-item legend-pivot" hidden><span class="swatch swatch-pivot" aria-hidden="true"></span>Identity Pivot</span>
+          <span class="legend-item legend-pivot" hidden><span class="swatch swatch-pivot-bridge" aria-hidden="true"></span>K8s to Cloud IAM Bridge</span>
           <span class="legend-item legend-diff" hidden><span class="swatch swatch-resolved" aria-hidden="true"></span>Closed Attack Path</span>
           <span class="legend-item legend-diff" hidden><span class="swatch swatch-introduced" aria-hidden="true"></span>New Attack Path</span>
           <span class="legend-item legend-diff" hidden><span class="swatch swatch-added" aria-hidden="true"></span><span class="swatch swatch-removed" aria-hidden="true"></span>Added / Removed Resource</span>
@@ -153,6 +159,14 @@
             </header>
             <div class="whatif-summary" id="whatif-summary" aria-live="polite" data-state="baseline"></div>
             <ul class="whatif-list" id="whatif-toggles" aria-label="Remediation toggles"></ul>
+          </section>
+          <section class="cross-layer" id="cross-layer-panel" aria-labelledby="cross-layer-title" hidden>
+            <header class="cross-layer-header">
+              <h3 class="section-title" id="cross-layer-title">Cross-Layer Identity Pivot Chains</h3>
+              <span class="cross-layer-count" id="cross-layer-count"></span>
+            </header>
+            <p class="cross-layer-copy">K8s workload identity handed off to cloud IAM. Select a chain to spotlight it; select a PIVOT chip to inspect that identity.</p>
+            <ol class="cross-layer-list" id="cross-layer-list" aria-label="Cross-layer identity pivot chains"></ol>
           </section>
           <ol class="path-list" id="path-list" aria-label="Attack paths"></ol>
           <section class="remediation" id="remediation" aria-labelledby="remediation-title">
@@ -208,6 +222,13 @@
         Paste <code>terraform show -json</code> output or Kubernetes YAML manifests.
         Parsing and simulation run 100% locally; nothing leaves this machine.
       </p>
+      <div class="analyze-sample-bar">
+        <p class="modal-copy">Or load a hybrid EKS stack: Ingress to Pod to ServiceAccount / IRSA to AWS IAM to RDS / S3.</p>
+        <button type="button" class="btn btn-small" id="btn-hybrid-sample">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="8" r="2" /><path d="M5.5 8h5 M8 3.5v9" /></svg>
+          Load Hybrid IRSA Sample
+        </button>
+      </div>
       <div class="field-row">
         <label class="field">
           <span class="field-label">Format</span>

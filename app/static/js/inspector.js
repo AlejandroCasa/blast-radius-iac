@@ -1,9 +1,11 @@
 /**
- * Right-hand inspector drawer: Attack Paths (+ remediation preview),
- * Node Impact, FinOps, and PR Diff tabs (the PR Diff panel body is rendered
- * by diff.js and shows an empty state until a PR comparison is run).
+ * Right-hand inspector drawer: Attack Paths (+ cross-layer identity pivot
+ * chains and remediation preview), Node Impact (+ IDENTITY PIVOT callout),
+ * FinOps, and PR Diff tabs (the PR Diff panel body is rendered by diff.js and
+ * shows an empty state until a PR comparison is run).
  */
 
+import { pivotCallout, renderCrossLayerPanel, syncCrossLayerPanel } from "./cross_layer.js";
 import { formatUsd, h, mount, truncate } from "./dom.js";
 
 const TABS = ["paths", "node", "finops", "diff"];
@@ -65,13 +67,25 @@ function chips(ids, nodeIndex, tone) {
 }
 
 export class Inspector {
-  constructor({ onPathSelect = () => {}, onNotify = () => {} } = {}) {
+  constructor({
+    onPathSelect = () => {},
+    onChainSelect = () => {},
+    onPivotSelect = () => {},
+    onNotify = () => {},
+  } = {}) {
     this.onPathSelect = onPathSelect;
+    this.onChainSelect = onChainSelect;
+    this.onPivotSelect = onPivotSelect;
     this.onNotify = onNotify;
     this.result = null;
     this.nodeIndex = new Map();
     this.activePathId = null;
     this.format = "terraform";
+    this.crossLayer = {
+      root: document.getElementById("cross-layer-panel"),
+      list: document.getElementById("cross-layer-list"),
+      count: document.getElementById("cross-layer-count"),
+    };
 
     this.tabs = TABS.map((name) => document.getElementById(`tab-${name}`));
     this.panels = TABS.map((name) => document.getElementById(`panel-${name}`));
@@ -114,6 +128,21 @@ export class Inspector {
 
   activePath() {
     return this.result?.attack_paths.find((p) => p.id === this.activePathId) ?? null;
+  }
+
+  /* ---------- Cross-layer identity pivot chains ---------- */
+
+  /** Render the chains derived from the current result (empty list hides the section). */
+  setChains(chains, activeChainId = null) {
+    renderCrossLayerPanel(this.crossLayer, this.result, chains, {
+      activeChainId,
+      onChainSelect: (chainId) => this.onChainSelect(chainId),
+      onPivotSelect: (nodeId) => this.onPivotSelect(nodeId),
+    });
+  }
+
+  setActiveChain(chainId) {
+    syncCrossLayerPanel(this.crossLayer.list, chainId);
   }
 
   /* ---------- Attack paths ---------- */
@@ -232,6 +261,7 @@ export class Inspector {
         h("h3", { class: "node-title", text: node.label }),
         h("p", { class: "node-sub", text: `${node.resource_type} / ${node.provider} / ${node.category}` }),
       ),
+      pivotCallout(node, this.result, impact),
       h(
         "div",
         { class: "metric-grid" },

@@ -113,6 +113,14 @@ export function fetchDiffSample() {
   return request("/api/v1/diff/sample");
 }
 
+/**
+ * GET /api/v1/hybrid/sample -> HybridSample (built-in EKS IRSA stack:
+ * split Terraform + Kubernetes layers plus a ready-to-analyze `envelope_payload`).
+ */
+export function fetchHybridSample() {
+  return request("/api/v1/hybrid/sample");
+}
+
 /** GET /api/v1/scenarios/{id}/whatif -> WhatIfCatalog (baseline + toggles) */
 export function fetchWhatIfCatalog(scenarioId) {
   return request(`/api/v1/scenarios/${encodeURIComponent(scenarioId)}/whatif`);

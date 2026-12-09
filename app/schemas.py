@@ -144,6 +144,19 @@ class HybridAnalyzeRequest(BaseModel):
     scenario_name: str = Field(default="hybrid-stack", min_length=1, max_length=120)
 
 
+class HybridSample(HybridAnalyzeRequest):
+    """Built-in EKS IRSA stack for the 1-click cross-layer cockpit loader.
+
+    ``envelope_payload`` is the same stack as a ``{"terraform", "kubernetes"}``
+    JSON envelope, ready for ``POST /api/v1/analyze`` with ``format="hybrid"``
+    (and therefore re-playable by the What-If simulator).
+    """
+
+    title: str
+    description: str
+    envelope_payload: str
+
+
 class DemoScenarioSummary(BaseModel):
     """Catalog entry for a built-in demo scenario."""
 

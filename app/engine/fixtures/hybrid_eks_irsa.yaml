@@ -1,0 +1,95 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: checkout-public
+  namespace: checkout
+spec:
+  rules:
+    - host: checkout.example.com
+      http:
+        paths:
+          - path: /api/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: orders-api
+                port:
+                  number: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  namespace: checkout
+spec:
+  selector:
+    app: orders-api
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: checkout
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: orders-api
+  template:
+    metadata:
+      labels:
+        app: orders-api
+    spec:
+      serviceAccountName: orders-api
+      containers:
+        - name: api
+          image: acme/orders-api:2.8.1
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orders-api
+  namespace: checkout
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::210987654321:role/eks/checkout-orders-irsa
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: report-runner
+  namespace: analytics
+spec:
+  type: LoadBalancer
+  selector:
+    app: report-runner
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: report-runner
+  namespace: analytics
+  labels:
+    app: report-runner
+spec:
+  serviceAccountName: report-runner
+  containers:
+    - name: runner
+      image: acme/report-runner:0.9.0
+      securityContext:
+        privileged: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: report-runner
+  namespace: analytics

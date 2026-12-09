@@ -9,6 +9,7 @@
  * always produces the same picture.
  */
 
+import { bridgeKind, isIdentityPivot, isPivotBridge, layerLabel, layerOf } from "./cross_layer.js";
 import { s, truncate } from "./dom.js";
 
 export const CARD_W = 228;
@@ -238,6 +239,7 @@ function buildDefs() {
     arrowMarker("br-arrow-blast", "#e5a93c"),
     arrowMarker("br-arrow-resolved", "#22c55e"),
     arrowMarker("br-arrow-introduced", "#ff3366"),
+    arrowMarker("br-arrow-pivot", "#22d3ee"),
     s(
       "pattern",
       { id: "br-dot-grid", width: 22, height: 22, patternUnits: "userSpaceOnUse" },
@@ -253,6 +255,7 @@ export function diffStateClass(item) {
 
 const DIFF_STATES = new Set(["added", "removed", "changed"]);
 const DIFF_PATH_CLASSES = ["diff-resolved", "diff-introduced", "diff-persisting"];
+const PIVOT_CLASSES = ["pivot-chain", "pivot-node", "pivot-bridge"];
 
 function nodeTag(node) {
   if (node.diffState === "added" || node.diffState === "removed") {
@@ -266,20 +269,57 @@ function whatIfClass(node) {
   return node.metadata?.whatif_applied ? "whatif-fixed" : "";
 }
 
+const PIVOT_BADGE_W = 82;
+
+/**
+ * Identity pivot decoration: an outer amber hairline ring (the cyan inner ring
+ * is the halo, styled by `.node.is-pivot`) plus a `PIVOT | K8S / AWS` badge
+ * straddling the top edge of the card.
+ */
+function pivotDecor(node) {
+  if (!isIdentityPivot(node)) {
+    return [];
+  }
+  return [
+    s("rect", { class: "node-pivot-ring", x: -10, y: -10, width: CARD_W + 20, height: CARD_H + 20, rx: 14 }),
+    s(
+      "g",
+      { class: "node-pivot-badge", transform: `translate(${CARD_W - PIVOT_BADGE_W - 10},-8)` },
+      s("rect", { class: "node-pivot-badge-bg", width: PIVOT_BADGE_W, height: 15, rx: 3 }),
+      s("text", { class: "node-pivot-text", x: 7, y: 10.5, text: "PIVOT" }),
+      s("text", {
+        class: `node-pivot-layer is-${layerOf(node)}`,
+        x: PIVOT_BADGE_W - 7,
+        y: 10.5,
+        text: layerLabel(node),
+      }),
+    ),
+  ];
+}
+
+function nodeClass(node) {
+  return ["node", diffStateClass(node), whatIfClass(node), isIdentityPivot(node) ? "is-pivot" : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function buildNode(node, pos) {
   const isPublic = node.exposure === "public";
   const tag = nodeTag(node);
+  const [ring, badge] = pivotDecor(node);
+  const pivotNote = isIdentityPivot(node) ? `, identity pivot (${layerLabel(node)})` : "";
   return s(
     "g",
     {
-      class: ["node", diffStateClass(node), whatIfClass(node)].filter(Boolean).join(" "),
+      class: nodeClass(node),
       transform: `translate(${pos.x},${pos.y})`,
       tabindex: 0,
       role: "button",
-      "aria-label": `${node.label}, ${node.resource_type}, risk ${node.risk_score}`,
-      dataset: { id: node.id, exposure: node.exposure, severity: node.severity },
+      "aria-label": `${node.label}, ${node.resource_type}, risk ${node.risk_score}${pivotNote}`,
+      dataset: { id: node.id, exposure: node.exposure, severity: node.severity, layer: layerOf(node) },
     },
-    s("title", { text: `${node.label}\n${node.resource_type} | risk ${node.risk_score}` }),
+    s("title", { text: `${node.label}\n${node.resource_type} | risk ${node.risk_score}${pivotNote}` }),
+    ring,
     s("rect", { class: "node-halo", x: -6, y: -6, width: CARD_W + 12, height: CARD_H + 12, rx: 11 }),
     s("rect", { class: "node-card", width: CARD_W, height: CARD_H, rx: 7 }),
     s("rect", { class: "node-accent", x: 0, y: 9, width: 3, height: CARD_H - 18, rx: 1.5 }),
@@ -292,15 +332,18 @@ function buildNode(node, pos) {
       y: 41,
       text: truncate(tag, 12),
     }),
+    badge,
   );
 }
 
-function buildEdge(edge, positions) {
+/** Cross-layer identity bridge edges (`assumes` from K8s into cloud IAM). */
+function buildEdge(edge, positions, nodeIndex) {
   const geometry = edgeGeometry(positions.get(edge.source), positions.get(edge.target));
+  const bridge = isPivotBridge(edge, nodeIndex);
   return s(
     "g",
     {
-      class: `edge ${diffStateClass(edge)}`.trim(),
+      class: ["edge", diffStateClass(edge), bridge ? "is-pivot-bridge" : ""].filter(Boolean).join(" "),
       dataset: {
         id: `${edge.source}->${edge.target}`,
         source: edge.source,
@@ -308,13 +351,13 @@ function buildEdge(edge, positions) {
         attack: String(edge.is_attack_vector),
       },
     },
-    s("title", { text: `${edge.label} (${edge.relation})` }),
+    s("title", { text: `${edge.label} (${edge.relation})${bridge ? " | cross-layer identity pivot" : ""}` }),
     s("path", { class: "edge-line", d: geometry.d }),
     s("text", {
       class: "edge-label",
       x: geometry.mx,
       y: geometry.my,
-      text: edge.relation.replace(/_/g, " "),
+      text: bridge ? `assumes / ${bridgeKind(edge)}` : edge.relation.replace(/_/g, " "),
     }),
   );
 }
@@ -361,7 +404,8 @@ export class BlastGraph {
     this.layout = computeLayout(nodes, edges);
     const { positions, width, height } = this.layout;
 
-    const edgeLayer = s("g", { class: "edges" }, edges.map((e) => buildEdge(e, positions)));
+    const nodeIndex = new Map(nodes.map((n) => [n.id, n]));
+    const edgeLayer = s("g", { class: "edges" }, edges.map((e) => buildEdge(e, positions, nodeIndex)));
     const nodeLayer = s("g", { class: "nodes" }, nodes.map((n) => buildNode(n, positions.get(n.id))));
     const svg = s(
       "svg",
@@ -414,20 +458,29 @@ export class BlastGraph {
    * @param {{path?: {nodes: string[], edges: string[]}|null,
    *          blast?: {origin: string, affected: string[], critical: string[]}|null,
    *          diffPath?: {nodes: string[], edges: string[], kind: "resolved"|"introduced"|"persisting"}|null,
-   *          diffPaths?: Array<{nodes: string[], edges: string[], kind: string}>|null}} state
+   *          diffPaths?: Array<{nodes: string[], edges: string[], kind: string}>|null,
+   *          pivotChain?: PivotChain|PivotChain[]|null}} state
+   *
+   * `pivotChain` (`{nodes, edges, pivots, bridges}`, or an array of them for
+   * the "Identity Pivots" overview) spotlights cross-layer chains: every hop
+   * gets `pivot-chain`, the exact identity pivot nodes `pivot-node`, and the
+   * K8s -> cloud IAM handoff edges `pivot-bridge`.
    */
-  highlight({ path = null, blast = null, diffPath = null, diffPaths = null } = {}) {
+  highlight({ path = null, blast = null, diffPath = null, diffPaths = null, pivotChain = null } = {}) {
     if (!this.svg) {
       return;
     }
-    const nodeClasses = ["is-lit", "on-path", "blast-origin", "blast-hit", "blast-critical", ...DIFF_PATH_CLASSES];
-    const edgeClasses = ["is-lit", "on-path", "blast-edge", ...DIFF_PATH_CLASSES];
+    const nodeClasses = ["is-lit", "on-path", "blast-origin", "blast-hit", "blast-critical", ...DIFF_PATH_CLASSES, ...PIVOT_CLASSES];
+    const edgeClasses = ["is-lit", "on-path", "blast-edge", ...DIFF_PATH_CLASSES, ...PIVOT_CLASSES];
     this.nodeEls.forEach((el) => el.classList.remove(...nodeClasses));
     this.edgeEls.forEach((el) => el.classList.remove(...edgeClasses));
     const diffSet = diffPath ? [diffPath] : diffPaths ?? [];
-    this.svg.classList.toggle("is-focused", Boolean(blast || path || diffSet.length));
+    const pivotSet = [pivotChain ?? []].flat();
+    this.svg.classList.toggle("is-focused", Boolean(blast || path || diffSet.length || pivotSet.length));
     if (blast) {
       this.applyBlast(blast);
+    } else if (pivotSet.length) {
+      pivotSet.forEach((chain) => this.applyPivotChain(chain));
     } else if (path) {
       this.applyPath(path);
     } else if (diffSet.length) {
@@ -436,6 +489,39 @@ export class BlastGraph {
         this.lightStructuralChanges();
       }
     }
+  }
+
+  applyPivotChain({ nodes = [], edges = [], pivots = [], bridges = [] }) {
+    const pivotIds = new Set(pivots);
+    const edgeIds = new Set(edges);
+    const bridgeIds = new Set(bridges);
+    for (const id of nodes) {
+      const el = this.nodeEls.get(id);
+      el?.classList.add("is-lit", "pivot-chain");
+      if (pivotIds.has(id)) {
+        el?.classList.add("pivot-node");
+      }
+    }
+    for (const el of this.edgeEls) {
+      const id = el.dataset.id;
+      if (edgeIds.has(id)) {
+        el.classList.add("is-lit", "pivot-chain");
+      }
+      if (bridgeIds.has(id) || (edgeIds.has(id) && el.classList.contains("is-pivot-bridge"))) {
+        el.classList.add("is-lit", "pivot-bridge");
+      }
+    }
+  }
+
+  /** Pan (keeping the zoom level) so a node sits in the middle of the view. */
+  focusNode(nodeId) {
+    const pos = this.layout?.positions.get(nodeId);
+    if (!pos || !this.view) {
+      return;
+    }
+    const cx = pos.x + CARD_W / 2;
+    const cy = pos.y + CARD_H / 2;
+    this.setView({ ...this.view, x: cx - this.view.w / 2, y: cy - this.view.h / 2 });
   }
 
   applyDiffPath({ nodes, edges, kind }) {

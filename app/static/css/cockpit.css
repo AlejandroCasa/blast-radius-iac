@@ -2245,3 +2245,440 @@
 .graph-svg .node.whatif-fixed .node-accent {
   fill: #2dd4bf;
 }
+
+/* ---------- Cross-layer identity pivots ---------- */
+
+/* Graph: pivot nodes get a cyan inner halo plus an amber outer hairline ring */
+.graph-svg .node-pivot-ring {
+  fill: none;
+  stroke: #e5a93c;
+  stroke-width: 1;
+  stroke-opacity: 0.55;
+  stroke-dasharray: 1 3;
+}
+
+.graph-svg .node.is-pivot .node-halo {
+  stroke: #22d3ee;
+  stroke-opacity: 0.7;
+  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.45));
+}
+
+.graph-svg .node.is-pivot .node-card {
+  stroke: rgba(34, 211, 238, 0.45);
+}
+
+.graph-svg .node.is-pivot .node-accent {
+  fill: #22d3ee;
+}
+
+.graph-svg .node-pivot-badge-bg {
+  fill: #0b1d24;
+  stroke: #22d3ee;
+  stroke-width: 1;
+}
+
+.graph-svg .node-pivot-text,
+.graph-svg .node-pivot-layer {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.graph-svg .node-pivot-text {
+  fill: #22d3ee;
+}
+
+.graph-svg .node-pivot-layer {
+  text-anchor: end;
+}
+
+.graph-svg .node-pivot-layer.is-k8s {
+  fill: #818cf8;
+}
+
+.graph-svg .node-pivot-layer.is-cloud {
+  fill: #e5a93c;
+}
+
+/* Graph: K8s -> cloud IAM identity bridge edges */
+.graph-svg .edge.is-pivot-bridge .edge-line {
+  stroke: #22d3ee;
+  stroke-width: 1.8;
+  stroke-dasharray: 7 3 1 3;
+  marker-end: url(#br-arrow-pivot);
+}
+
+.graph-svg .edge.is-pivot-bridge .edge-label {
+  font-weight: 600;
+  fill: #22d3ee;
+}
+
+.graph-svg .edge.is-pivot-bridge.on-path .edge-line {
+  stroke: #22d3ee;
+  stroke-width: 2.4;
+  marker-end: url(#br-arrow-pivot);
+  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.85));
+}
+
+.graph-svg .edge.is-pivot-bridge.on-path .edge-label {
+  fill: #22d3ee;
+}
+
+/* Graph: pivot highlight mode (Identity Pivots toggle / chain spotlight) */
+.graph-svg .edge.pivot-chain .edge-line {
+  stroke: #e5a93c;
+  stroke-width: 1.8;
+  stroke-dasharray: 6 5;
+  marker-end: url(#br-arrow-blast);
+  animation: br-flow 1s linear infinite;
+}
+
+.graph-svg .edge.pivot-chain .edge-label {
+  fill: #e5a93c;
+}
+
+.graph-svg .edge.pivot-bridge .edge-line {
+  stroke: #22d3ee;
+  stroke-width: 2.6;
+  stroke-dasharray: 7 3 1 3;
+  marker-end: url(#br-arrow-pivot);
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.9));
+  animation: br-flow 0.8s linear infinite;
+}
+
+.graph-svg .edge.pivot-bridge .edge-label {
+  fill: #22d3ee;
+}
+
+.graph-svg .node.pivot-chain .node-card {
+  stroke: rgba(229, 169, 60, 0.7);
+}
+
+.graph-svg .node.pivot-node .node-card {
+  fill: #0b1d24;
+  stroke: #22d3ee;
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.55));
+}
+
+.graph-svg .node.pivot-node .node-halo {
+  stroke: #22d3ee;
+  stroke-opacity: 0.9;
+  animation: br-pulse 1.8s var(--ease-out) infinite;
+}
+
+.graph-svg .node.pivot-node .node-pivot-ring {
+  stroke-opacity: 0.95;
+  stroke-dasharray: none;
+}
+
+/* Toolbar + legend */
+.tool-pivot[aria-pressed="true"] {
+  border-color: rgba(34, 211, 238, 0.55);
+  color: var(--signal-pivot);
+  background: var(--signal-pivot-soft);
+}
+
+.tool:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tool:disabled:hover {
+  border-color: var(--border-hairline);
+  color: var(--text-muted);
+}
+
+.swatch-pivot {
+  width: 10px;
+  border: 1px solid var(--signal-pivot);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3px var(--pivot-ring-outer);
+}
+
+.swatch-pivot-bridge {
+  height: 2px;
+  background: var(--signal-pivot);
+  box-shadow: 0 0 6px var(--signal-pivot);
+}
+
+/* Inspector: Cross-Layer Identity Pivot Chains */
+.cross-layer {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--signal-pivot-soft), transparent 70%);
+}
+
+.cross-layer[hidden] {
+  display: none;
+}
+
+.cross-layer-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cross-layer-count {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  color: var(--signal-pivot);
+}
+
+.cross-layer-copy {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.cross-layer-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xl-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  cursor: pointer;
+}
+
+.xl-card:hover {
+  border-color: var(--border-strong);
+}
+
+.xl-card[aria-current="true"] {
+  border-color: rgba(34, 211, 238, 0.6);
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.08), var(--bg-inset));
+}
+
+.xl-card-select {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.xl-card-select .path-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.xl-kind {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: var(--signal-pivot);
+}
+
+.xl-segment {
+  display: grid;
+  gap: 4px;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-hairline);
+}
+
+.xl-segment.is-k8s {
+  border-left-color: var(--layer-k8s);
+}
+
+.xl-segment.is-bridge {
+  border-left-color: var(--signal-pivot);
+}
+
+.xl-segment.is-cloud {
+  border-left-color: var(--layer-cloud);
+}
+
+.xl-segment-title {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: var(--text-faint);
+}
+
+.xl-hops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xl-hop {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.xl-hop.is-k8s,
+.xl-hop.is-cloud,
+.xl-hop.is-bridge {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.xl-hop.is-k8s {
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+.xl-hop.is-cloud {
+  border-color: rgba(229, 169, 60, 0.4);
+  color: var(--signal-amber);
+}
+
+.xl-hop + .xl-hop::before {
+  content: "->";
+  margin-right: 4px;
+  color: var(--text-faint);
+}
+
+.xl-pivot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  border-radius: var(--radius-sm);
+  background: var(--signal-pivot-soft);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.xl-pivot-chip:hover {
+  border-color: var(--signal-pivot);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.45);
+}
+
+.xl-pivot-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.xl-pivot-tag,
+.xl-layer-tag {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.xl-pivot-tag {
+  color: var(--signal-pivot);
+}
+
+.xl-layer-tag.is-k8s {
+  color: var(--layer-k8s);
+}
+
+.xl-layer-tag.is-cloud {
+  color: var(--layer-cloud);
+}
+
+.xl-federation dd {
+  color: var(--signal-pivot);
+}
+
+/* Inspector: IDENTITY PIVOT callout in Node Impact */
+.pivot-callout {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--signal-pivot-soft), var(--bg-inset));
+  box-shadow: inset 3px 0 0 var(--signal-pivot), 0 0 0 1px rgba(229, 169, 60, 0.18);
+}
+
+.pivot-callout-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pivot-callout-kind {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+}
+
+.pivot-callout-copy {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.pivot-callout-row {
+  display: grid;
+  gap: 4px;
+}
+
+.pivot-callout-label {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.chip .xl-layer-tag {
+  margin-right: 0.35rem;
+}
+
+.chip.is-pivot {
+  border-color: rgba(34, 211, 238, 0.5);
+  color: var(--signal-pivot);
+}
+
+/* Analyze modal: 1-click hybrid IRSA sample */
+.analyze-sample-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed rgba(34, 211, 238, 0.35);
+  border-radius: var(--radius-md);
+}
+
+.analyze-sample-bar .modal-copy {
+  margin: 0;
+}
+
+.analyze-sample-bar .btn {
+  flex: none;
+}

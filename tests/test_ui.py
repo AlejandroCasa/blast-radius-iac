@@ -1,9 +1,11 @@
 """UI contract tests for the interactive blast-radius SVG cockpit shell."""
 
+import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,6 +40,7 @@ JS_MODULES: tuple[str, ...] = (
     "/static/js/export.js",
     "/static/js/diff.js",
     "/static/js/whatif.js",
+    "/static/js/cross_layer.js",
     "/static/js/app.js",
 )
 
@@ -217,6 +220,7 @@ def test_app_module_wires_cockpit_modules() -> None:
         "./export.js",
         "./diff.js",
         "./whatif.js",
+        "./cross_layer.js",
     )
     for module in modules:
         assert f'from "{module}"' in source
@@ -427,6 +431,260 @@ def test_graph_module_marks_remediated_nodes_and_preserves_view() -> None:
         ".graph-svg .node.whatif-fixed .node-halo",
     ):
         assert selector in cockpit
+
+
+def test_toolbar_adds_identity_pivot_toggle_and_keeps_existing_actions() -> None:
+    html = _cockpit_html()
+    toolbar = re.search(r'<div class="toolbar".*?</div>', html, re.DOTALL)
+    assert toolbar is not None
+    block = toolbar.group(0)
+    for action in (
+        "zoom-in",
+        "zoom-out",
+        "reset",
+        "toggle-paths",
+        "toggle-pivots",
+        "clear",
+    ):
+        assert f'data-action="{action}"' in block
+    button = re.search(r'<button[^>]*id="btn-toggle-pivots"[^>]*>', block)
+    assert button is not None
+    tag = button.group(0)
+    assert 'data-action="toggle-pivots"' in tag
+    assert 'aria-pressed="false"' in tag
+    assert re.search(r"\sdisabled\b", tag), "neutral state until pivots exist"
+    assert "Identity Pivots" in block
+    assert html.count('class="legend-item legend-pivot" hidden') == 2
+
+
+def test_cockpit_renders_cross_layer_panel_inside_paths_panel() -> None:
+    html = _cockpit_html()
+    panel = re.search(
+        r'<section class="panel" role="tabpanel" id="panel-paths".*?id="path-list"',
+        html,
+        re.DOTALL,
+    )
+    assert panel is not None
+    block = panel.group(0)
+    assert re.search(
+        r'id="cross-layer-panel"[^>]*aria-labelledby="cross-layer-title"', block
+    )
+    assert re.search(r'id="cross-layer-panel"[^>]*\shidden', block)
+    for hook in ("cross-layer-title", "cross-layer-count", "cross-layer-list"):
+        assert f'id="{hook}"' in block
+    assert "Cross-Layer Identity Pivot Chains" in block
+
+
+def test_analyze_modal_offers_hybrid_irsa_sample() -> None:
+    html = _cockpit_html()
+    modal = re.search(
+        r'<dialog class="modal" id="analyze-modal".*?</dialog>', html, re.DOTALL
+    )
+    assert modal is not None
+    block = modal.group(0)
+    assert re.search(r'<button type="button"[^>]*id="btn-hybrid-sample"', block)
+    assert "Load Hybrid IRSA Sample" in block
+    source = client.get("/static/js/app.js").text
+    for snippet in (
+        '"btn-hybrid-sample"',
+        "fetchHybridSample()",
+        "sample.envelope_payload",
+        '$("analyze-format").value = "hybrid"',
+        "state.customSource = { payload, format: request.format, scenarioName }",
+    ):
+        assert snippet in source
+
+
+def test_api_module_exposes_hybrid_sample_helper() -> None:
+    source = client.get("/static/js/api.js").text
+    assert "export function fetchHybridSample" in source
+    assert "/api/v1/hybrid/sample" in source
+
+
+def test_cross_layer_module_models_chains_and_renders_views() -> None:
+    source = client.get("/static/js/cross_layer.js").text
+    assert 'from "./dom.js"' in source
+    for export in (
+        "export function isIdentityPivot",
+        "export function isPivotBridge",
+        "export function layerLabel",
+        "export function crossLayerChains",
+        "export function pivotHighlight",
+        "export function segmentChain",
+        "export function renderCrossLayerPanel",
+        "export function pivotCallout",
+    ):
+        assert export in source
+    assert "identity_pivot === true" in source
+    assert 'relation !== "assumes"' in source
+    for key in (
+        '"irsa_role_arn"',
+        '"irsa_subjects"',
+        '"gcp_service_account"',
+        '"azure_client_id"',
+    ):
+        assert key in source
+    for text in (
+        '"IDENTITY PIVOT"',
+        '"PIVOT"',
+        '"K8S LAYER"',
+        '"IDENTITY PIVOT BRIDGE"',
+        '"CLOUD TARGETS"',
+        '"K8S"',
+        '"AWS"',
+        '"CLOUD"',
+    ):
+        assert text in source
+
+
+def test_graph_module_renders_identity_pivots_and_bridges() -> None:
+    source = client.get("/static/js/graph.js").text
+    assert 'from "./cross_layer.js"' in source
+    assert "br-arrow-pivot" in source
+    for hook in (
+        '"is-pivot"',
+        '"is-pivot-bridge"',
+        "node-pivot-ring",
+        "node-pivot-badge",
+        '"PIVOT"',
+        "pivotChain = null",
+        "applyPivotChain",
+        "focusNode(nodeId)",
+    ):
+        assert hook in source
+    for state_class in ('"pivot-chain"', '"pivot-node"', '"pivot-bridge"'):
+        assert state_class in source
+
+
+def test_inspector_and_app_wire_pivot_views() -> None:
+    inspector = client.get("/static/js/inspector.js").text
+    assert 'from "./cross_layer.js"' in inspector
+    assert "pivotCallout(node, this.result, impact)" in inspector
+    for hook in ("cross-layer-panel", "cross-layer-list", "cross-layer-count"):
+        assert f'"{hook}"' in inspector
+    source = client.get("/static/js/app.js").text
+    for snippet in (
+        '"toggle-pivots": () => togglePivots()',
+        '"btn-toggle-pivots"',
+        "crossLayerChains(state.result)",
+        "pivotChain: pivotHighlight(",
+        "function selectChain",
+        "function focusPivot",
+        "graph.focusNode(nodeId)",
+    ):
+        assert snippet in source
+
+
+CROSS_LAYER_HARNESS = """
+import { readFileSync } from "node:fs";
+import {
+  crossLayerChains, layerLabel, pivotHighlight, segmentChain,
+} from "./cross_layer.js";
+
+const result = JSON.parse(readFileSync(process.argv[2], "utf-8"));
+const chains = crossLayerChains(result);
+const fallback = crossLayerChains({ ...result, attack_paths: [] });
+const index = new Map(result.nodes.map((node) => [node.id, node]));
+console.log(JSON.stringify({
+  chains: chains.map((chain) => ({ ...chain, segments: segmentChain(chain) })),
+  fallback: fallback.map((chain) => chain.nodes),
+  highlight: pivotHighlight(chains.slice(0, 1)),
+  labels: Object.fromEntries(chains.flatMap((c) => c.pivots).map(
+    (id) => [id, layerLabel(index.get(id))],
+  )),
+  empty: crossLayerChains(null).length,
+}));
+"""
+
+
+def _run_cross_layer_harness(tmp_path: Path) -> dict[str, Any]:
+    node = shutil.which("node")
+    assert node is not None
+    for name in ("cross_layer.js", "dom.js"):
+        (tmp_path / name).write_text((STATIC_JS_DIR / name).read_text("utf-8"), "utf-8")
+    (tmp_path / "package.json").write_text('{"type": "module"}', "utf-8")
+    (tmp_path / "harness.js").write_text(CROSS_LAYER_HARNESS, "utf-8")
+    sample = client.get("/api/v1/hybrid/sample").json()
+    analysis = client.post(
+        "/api/v1/analyze",
+        json={"format": "hybrid", "payload": sample["envelope_payload"]},
+    )
+    assert analysis.status_code == 200
+    (tmp_path / "result.json").write_text(analysis.text, "utf-8")
+    completed = subprocess.run(  # noqa: S603 - fixed argv, local files
+        [node, str(tmp_path / "harness.js"), str(tmp_path / "result.json")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    output: dict[str, Any] = json.loads(completed.stdout)
+    return output
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+def test_cross_layer_chains_segment_hybrid_sample(tmp_path: Path) -> None:
+    """Run the real ES module under Node against the hybrid IRSA sample."""
+    output = _run_cross_layer_harness(tmp_path)
+    sa = "k8s:serviceaccount:checkout:orders-api"
+    role = "aws_iam_role.orders_irsa"
+    chains = output["chains"]
+    assert len(chains) == 5
+    orders = [c for c in chains if sa in c["nodes"]]
+    assert len(orders) == 3
+    for chain in orders:
+        assert chain["pivots"] == [sa, role]
+        assert chain["bridges"] == [f"{sa}->{role}"]
+        assert chain["kinds"] == ["IRSA"]
+        assert chain["pathId"] == chain["id"]
+        segments = chain["segments"]
+        assert segments["k8s"][0] == "k8s:ingress:checkout:checkout-public"
+        assert all(node.startswith("k8s:") for node in segments["k8s"])
+        assert segments["bridge"] == [sa, role]
+        assert all(not node.startswith("k8s:") for node in segments["cloud"])
+    targets = {chain["nodes"][-1] for chain in orders}
+    assert targets == {
+        "aws_s3_bucket.invoices",
+        "aws_db_instance.orders",
+        "aws_secretsmanager_secret.orders_db",
+    }
+    assert output["labels"][sa] == "K8S"
+    assert output["labels"][role] == "AWS"
+    assert sorted(output["fallback"]) == [
+        ["k8s:serviceaccount:analytics:report-runner", "aws_iam_role.analytics_batch"],
+        [sa, role],
+    ]
+    highlight = output["highlight"][0]
+    assert set(highlight) == {"nodes", "edges", "pivots", "bridges"}
+    assert output["empty"] == 0
+
+
+def test_css_styles_identity_pivots() -> None:
+    tokens = client.get("/static/css/tokens.css").text
+    for token in ("--signal-pivot:", "--layer-k8s:", "--layer-cloud:"):
+        assert token in tokens
+    cockpit = client.get("/static/css/cockpit.css").text
+    for selector in (
+        ".graph-svg .node.is-pivot .node-halo",
+        ".graph-svg .node-pivot-ring",
+        ".graph-svg .node-pivot-badge-bg",
+        ".graph-svg .node-pivot-layer.is-k8s",
+        ".graph-svg .node-pivot-layer.is-cloud",
+        ".graph-svg .edge.is-pivot-bridge .edge-line",
+        ".graph-svg .edge.pivot-bridge .edge-line",
+        ".graph-svg .edge.pivot-chain .edge-line",
+        ".graph-svg .node.pivot-node .node-card",
+        '.tool-pivot[aria-pressed="true"]',
+        ".cross-layer",
+        ".xl-card",
+        ".xl-pivot-chip",
+        ".xl-segment.is-bridge",
+        ".pivot-callout",
+        ".swatch-pivot",
+    ):
+        assert selector in cockpit
+    assert "url(#br-arrow-pivot)" in cockpit
 
 
 def test_rendering_never_uses_inner_html() -> None:

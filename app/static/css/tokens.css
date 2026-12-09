@@ -38,6 +38,15 @@
   --diff-introduced: var(--signal-coral);
   --diff-persisting: var(--signal-amber);
 
+  /* Cross-layer identity pivots: cyan = identity handoff, amber = cloud blast side */
+  --signal-pivot: #22d3ee;
+  --signal-pivot-soft: rgba(34, 211, 238, 0.14);
+  --pivot-ring-outer: var(--signal-amber);
+  --layer-k8s: #818cf8;
+  --layer-k8s-soft: rgba(129, 140, 248, 0.14);
+  --layer-cloud: var(--signal-amber);
+  --layer-cloud-soft: var(--signal-amber-soft);
+
   /* Severity mapping */
   --sev-critical: var(--signal-coral);
   --sev-high: var(--signal-amber);

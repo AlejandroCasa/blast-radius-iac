@@ -1,6 +1,7 @@
 /**
  * BlastRadius-IaC cockpit bootstrap: wires API, graph, inspector, exports,
- * and the PR Before/After blast-diff comparator.
+ * the PR Before/After blast-diff comparator, the What-If simulator, and the
+ * cross-layer identity pivot view.
  */
 
 import {
@@ -10,11 +11,13 @@ import {
   diffSnapshots,
   fetchDiffSample,
   fetchHealth,
+  fetchHybridSample,
   fetchScenario,
   fetchScenarios,
   fetchSnapshots,
   simulateNode,
 } from "./api.js";
+import { crossLayerChains, pivotHighlight } from "./cross_layer.js";
 import {
   STATUS_LABEL,
   buildMergedDiffGraph,
@@ -54,6 +57,12 @@ const state = {
   selectedImpact: null,
   /** PR diff mode: { response, merged, activeKey, previous: {result, scenarioId} | null } */
   diff: null,
+  /** Cross-layer identity pivot chains of `result` (empty in PR diff mode). */
+  chains: [],
+  /** "Identity Pivots" toolbar overlay: spotlight every chain at once. */
+  pivotMode: false,
+  /** Chain focused from the Cross-Layer panel, or null. */
+  activeChainId: null,
 };
 
 const diffForm = { mode: "inline", snapshots: [] };
@@ -67,6 +76,8 @@ const graph = new BlastGraph($("graph-canvas"), {
 
 const inspector = new Inspector({
   onPathSelect: (pathId) => selectPath(pathId),
+  onChainSelect: (chainId) => selectChain(chainId),
+  onPivotSelect: (nodeId) => focusPivot(nodeId),
   onNotify: (message, tone) => toast(message, tone),
 });
 
@@ -192,6 +203,13 @@ function highlightState() {
       },
     };
   }
+  const chain = activeChain();
+  if (chain) {
+    return { pivotChain: pivotHighlight([chain]) };
+  }
+  if (state.pivotMode && state.chains.length) {
+    return { pivotChain: pivotHighlight(state.chains) };
+  }
   if (!state.overlay) {
     return { path: null };
   }
@@ -205,6 +223,86 @@ function highlightState() {
 function refreshHighlight() {
   graph.highlight(highlightState());
   $("btn-toggle-paths").setAttribute("aria-pressed", String(state.overlay));
+  $("btn-toggle-pivots").setAttribute("aria-pressed", String(state.pivotMode));
+}
+
+/* ---------- Cross-layer identity pivots ---------- */
+
+function activeChain() {
+  return state.chains.find((chain) => chain.id === state.activeChainId) ?? null;
+}
+
+function pivotCount(chains) {
+  return new Set(chains.flatMap((chain) => chain.pivots)).size;
+}
+
+/** Toolbar toggle: neutral and disabled when the graph has no cross-layer pivots. */
+function syncPivotToolbar() {
+  const button = $("btn-toggle-pivots");
+  const available = state.chains.length > 0;
+  button.disabled = !available;
+  button.title = available
+    ? `Spotlight ${state.chains.length} cross-layer identity chain(s) and ${pivotCount(state.chains)} pivot node(s)`
+    : "No cross-layer identity pivots in this graph";
+  for (const item of document.querySelectorAll(".legend-pivot")) {
+    item.hidden = !available;
+  }
+}
+
+/** Re-derive chains from `state.result`, keeping the focused chain if it survives. */
+function syncPivots() {
+  const previous = activeChain();
+  state.chains = state.diff ? [] : crossLayerChains(state.result);
+  const chainKey = previous?.nodes.join("|");
+  state.activeChainId = state.chains.find((chain) => chain.nodes.join("|") === chainKey)?.id ?? null;
+  if (state.chains.length === 0) {
+    state.pivotMode = false;
+  }
+  syncPivotToolbar();
+  inspector.setChains(state.chains, state.activeChainId);
+}
+
+function selectChain(chainId) {
+  const chain = state.chains.find((item) => item.id === chainId);
+  if (!chain) {
+    return;
+  }
+  state.activeChainId = chainId;
+  state.selectedNodeId = null;
+  state.selectedImpact = null;
+  if (chain.pathId) {
+    state.activePathId = chain.pathId;
+    inspector.setActivePath(chain.pathId);
+  }
+  inspector.setActiveChain(chainId);
+  inspector.clearNode();
+  refreshHighlight();
+}
+
+function clearChain() {
+  state.activeChainId = null;
+  inspector.setActiveChain(null);
+  refreshHighlight();
+}
+
+/** Pivot chip: open that identity pivot in Node Impact and pan the graph to it. */
+function focusPivot(nodeId) {
+  graph.focusNode(nodeId);
+  selectNode(nodeId);
+}
+
+function togglePivots() {
+  if (state.chains.length === 0) {
+    toast("No cross-layer identity pivots in this graph", "error");
+    return;
+  }
+  state.pivotMode = !state.pivotMode;
+  state.activeChainId = null;
+  state.selectedNodeId = null;
+  state.selectedImpact = null;
+  inspector.setActiveChain(null);
+  inspector.clearNode();
+  refreshHighlight();
 }
 
 function defaultPathId(result) {
@@ -243,10 +341,13 @@ function applyResult(result, scenarioId) {
   state.selectedNodeId = null;
   state.selectedImpact = null;
   state.activePathId = defaultPathId(result);
+  state.pivotMode = false;
+  state.activeChainId = null;
 
   const scenario = state.scenarios.find((item) => item.id === scenarioId);
   const title = scenario ? `${scenario.name}: ${scenario.tagline}` : `Custom analysis: ${result.scenario_name}`;
   renderStage(result, title, stageFormat(result));
+  syncPivots();
   inspector.setActivePath(state.activePathId);
   inspector.selectTab("paths");
   renderKpis(result);
@@ -279,6 +380,7 @@ function applySimulation(response) {
     : stageFormat(result);
   graph.render(result, { preserveView: true });
   inspector.setResult(result);
+  syncPivots();
   inspector.setActivePath(state.activePathId);
   renderKpis(result, response);
   refreshHighlight();
@@ -297,6 +399,9 @@ function selectPath(pathId) {
   state.selectedNodeId = null;
   state.selectedImpact = null;
   state.overlay = true;
+  state.pivotMode = false;
+  state.activeChainId = null;
+  inspector.setActiveChain(null);
   if (state.diff) {
     state.diff.activeKey = null;
     syncDiffPanel($("diff-detail"), null);
@@ -335,6 +440,9 @@ async function selectNode(nodeId) {
 
 function clearSelection() {
   if (!state.selectedNodeId) {
+    if (state.activeChainId) {
+      clearChain();
+    }
     return;
   }
   state.selectedNodeId = null;
@@ -397,6 +505,8 @@ function enterDiffMode(response) {
   state.selectedImpact = null;
   state.activePathId = null;
   state.overlay = true;
+  state.pivotMode = false;
+  state.activeChainId = null;
 
   const { base, head, diff } = response;
   renderStage(
@@ -404,6 +514,7 @@ function enterDiffMode(response) {
     `PR Diff: ${base.scenario_name} -> ${head.scenario_name}`,
     `PR DIFF / ${STATUS_LABEL[diff.status]} / ${merged.nodes.length} RESOURCES (UNION) / ${merged.edges.length} RELATIONS`,
   );
+  syncPivots();
   inspector.setActivePath(null);
   renderKpis(head);
   renderDiffBanner($("diff-banner-body"), response);
@@ -437,6 +548,7 @@ const TOOL_ACTIONS = {
     state.overlay = !state.overlay;
     refreshHighlight();
   },
+  "toggle-pivots": () => togglePivots(),
   clear: () => clearSelection(),
 };
 
@@ -510,13 +622,13 @@ async function runAnalysis(request, save) {
   return { result: snapshot.result, note: ` / snapshot ${snapshot.id.slice(0, 8)} saved` };
 }
 
-async function submitAnalyze(event) {
-  event.preventDefault();
+/** Analyze the modal form; resolves to the applied result, or null on error. */
+async function runCustomAnalysis() {
   const payload = $("analyze-payload").value;
   const scenarioName = $("analyze-name").value.trim() || "custom-plan";
   if (!payload.trim()) {
     setFormError("Paste a Terraform plan JSON, HCL, Kubernetes YAML, or hybrid payload first.");
-    return;
+    return null;
   }
   const submit = $("btn-analyze-submit");
   submit.disabled = true;
@@ -525,14 +637,45 @@ async function submitAnalyze(event) {
     const request = { format: $("analyze-format").value, payload, scenarioName };
     const { result, note } = await runAnalysis(request, $("analyze-save-snapshot").checked);
     state.custom = result;
+    // The What-If simulator re-plays this exact request (hybrid envelopes included).
     state.customSource = { payload, format: request.format, scenarioName };
     applyResult(result, null);
     closeAnalyzeModal();
     toast(`Analyzed ${result.nodes.length} resources${note}`);
+    return result;
   } catch (error) {
     setFormError(error.message);
+    return null;
   } finally {
     submit.disabled = false;
+  }
+}
+
+function submitAnalyze(event) {
+  event.preventDefault();
+  runCustomAnalysis();
+}
+
+/** 1-click hybrid EKS IRSA sample: fill the form, analyze, spotlight every pivot chain. */
+async function loadHybridSample() {
+  const button = $("btn-hybrid-sample");
+  button.disabled = true;
+  setFormError("");
+  try {
+    const sample = await fetchHybridSample();
+    $("analyze-format").value = "hybrid";
+    $("analyze-name").value = sample.scenario_name;
+    $("analyze-payload").value = sample.envelope_payload;
+    const result = await runCustomAnalysis();
+    if (result && state.chains.length) {
+      state.pivotMode = true;
+      refreshHighlight();
+      toast(`${sample.title}: ${state.chains.length} cross-layer chains / ${pivotCount(state.chains)} identity pivots`);
+    }
+  } catch (error) {
+    setFormError(`Hybrid sample unavailable: ${error.message}`);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -540,6 +683,7 @@ function wireModal() {
   $("btn-analyze").addEventListener("click", openAnalyzeModal);
   $("btn-analyze-close").addEventListener("click", closeAnalyzeModal);
   $("btn-analyze-cancel").addEventListener("click", closeAnalyzeModal);
+  $("btn-hybrid-sample").addEventListener("click", loadHybridSample);
   $("analyze-form").addEventListener("submit", submitAnalyze);
 }
 
@@ -721,7 +865,7 @@ function onKeydown(event) {
   if (event.key !== "Escape" || anyModalOpen()) {
     return;
   }
-  if (state.selectedNodeId) {
+  if (state.selectedNodeId || state.activeChainId) {
     clearSelection();
   } else if (state.diff?.activeKey) {
     selectDiffPath(null);
