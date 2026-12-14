@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app import __version__
 from app.api import router as api_router
 from app.config import get_settings
+from app.mcp_http import router as mcp_router
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
         name="static",
     )
     application.include_router(api_router)
+    application.include_router(mcp_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

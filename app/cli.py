@@ -3,6 +3,7 @@
 * ``blast-radius check <target>`` - analyze IaC and enforce CI gates (optionally
   emitting SARIF and a PR Security & FinOps Markdown brief).
 * ``blast-radius export-rego`` - export catalog OPA/Rego policies for Conftest.
+* ``blast-radius mcp`` - serve the read-only MCP tools over stdio.
 
 Exit codes:
 
@@ -16,12 +17,12 @@ import json
 import math
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TextIO, cast, get_args
 
-from app import __version__
+from app import __version__, mcp_stdio
 from app.config import get_settings
 from app.engine.analyzer import analyze_payload
 from app.engine.brief import build_analysis_brief, build_diff_brief
@@ -169,6 +170,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_gate_args(check)
     _add_output_args(check)
     _add_export_parser(commands)
+    mcp = commands.add_parser(
+        "mcp", help="serve read-only MCP tools over stdio (JSON-RPC lines)"
+    )
+    mcp.add_argument("--db-path", help="existing SQLite snapshot database (read-only)")
     return parser
 
 
@@ -447,10 +452,22 @@ def _check(args: argparse.Namespace) -> int:
     return EXIT_OK if report.passed else EXIT_GATE_FAILED
 
 
+def run_mcp(args: argparse.Namespace) -> int:
+    """Serve the embedded read-only MCP server over stdio until EOF."""
+    return mcp_stdio.run(args.db_path)
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "check": _check,
+    "export-rego": run_export,
+    "mcp": run_mcp,
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a deterministic exit code."""
     args = build_parser().parse_args(argv)
-    command = run_export if args.command == "export-rego" else _check
+    command = COMMANDS[args.command]
     try:
         return command(args)
     except (ValueError, OSError, sqlite3.Error) as exc:
