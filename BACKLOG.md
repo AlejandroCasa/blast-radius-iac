@@ -18,19 +18,19 @@
 - [x] `engine/hybrid-irsa-linker-and-hcl2`: Implement cross-layer `hybrid` graph linking between Kubernetes (`ServiceAccount` IRSA/Workload Identity annotations, `Pod`) and Terraform AWS IAM roles, plus lightweight HCL2 (`.tf`) parsing fallback when `terraform show -json` is unavailable. (`feat/w50-p0-sprint`, `5f7bcc1`, `2026-12-07`)
 - [x] `cli/deterministic-check-and-sarif`: Expose a zero-server `blast-radius check` CLI entrypoint in `pyproject.toml` with configurable CI gates (`--max-blast-score`, `--fail-on-critical-path`, `--max-finops-delta`) and SARIF 2.1.0 output for GitHub Code Scanning. (`feat/w50-p0-sprint`, `76b1636`, `2026-12-07`)
 - [x] `policy/declarative-catalog-and-verified-rego`: Externalize attack-path heuristics, FinOps pricing tables, and remediation templates into versioned YAML catalogs, and export deterministic OPA/Rego Conftest policies validated in tests (`opa check` / `conftest`). (`feat/w50-p1-sprint`, `f56ae46`, `2026-12-09`)
-- [ ] `mcp/embedded-readonly-server`: Expose deterministic read-only MCP tools (`analyze_iac`, `simulate_compromise`, `diff_plans`, `export_rego`) over `stdio` / Streamable HTTP reusing `app/engine` and Pydantic v2 contracts (`$0/mes`, offline).
+- [x] `mcp/embedded-readonly-server`: Expose deterministic read-only MCP tools (`analyze_iac`, `simulate_compromise`, `diff_plans`, `export_rego`) over `stdio` / Streamable HTTP reusing `app/engine` and Pydantic v2 contracts (`$0/mes`, offline). (`feat/w51-p0-sprint`, `2108d71`, `2026-12-14`)
 
 ### Product & UX Objectives (5)
 - [x] `ui/pr-blast-diff-comparator`: Visual Before/After PR comparator in the cockpit highlighting closed attack paths (green), newly introduced paths (red), and monthly FinOps delta banner. (`feat/w50-p0-sprint`, `9cb62ca`, `2026-12-07`)
 - [x] `ui/interactive-what-if-remediation`: Live "What-If" remediation toggles in the inspector (e.g., restrict `0.0.0.0/0`, scope `iam:*`, attach `NetworkPolicy`) that recalculate `blast_radius_score` and FinOps savings in real time. (`feat/w50-p1-sprint`, `f3aa0da`, `2026-12-09`)
 - [x] `ui/cross-layer-identity-pivot-view`: Unified visualization of cross-layer attack chains (`Ingress -> Pod -> ServiceAccount/IRSA -> AWS IAM -> RDS/S3`) highlighting the exact identity pivot node. (`feat/w50-p1-sprint`, `96ae654`, `2026-12-09`)
-- [ ] `export/pr-security-finops-brief`: 1-click and API export of an executive Markdown + embedded SVG brief ready for Pull Requests (risk summary, critical paths table, top cost drivers, collapsible HCL/Rego patches).
-- [ ] `scenarios/ai-infra-and-multicloud-catalog`: Expand built-in demo scenarios with high-impact modern patterns (exposed RAG/Vector DB + S3 bucket with Bedrock/Vertex role, unencrypted Terraform state + wildcard CI/CD OIDC, K8s GPU node pool FinOps spike).
+- [x] `export/pr-security-finops-brief`: 1-click and API export of an executive Markdown + embedded SVG brief ready for Pull Requests (risk summary, critical paths table, top cost drivers, collapsible HCL/Rego patches). (`feat/w51-p0-sprint`, `631ca4f`, `2026-12-14`)
+- [x] `scenarios/ai-infra-and-multicloud-catalog`: Expand built-in demo scenarios with high-impact modern patterns (exposed RAG/Vector DB + S3 bucket with Bedrock/Vertex role, unencrypted Terraform state + wildcard CI/CD OIDC, K8s GPU node pool FinOps spike). (`feat/w51-p0-sprint`, `ed579fd`, `2026-12-14`)
 
 ## Sprint 2026-W51 (Marketplace Skill & Aegis-MCP Companion Suite)
 
 ### Plugin, Skill & Ecosystem Refinements
-- [ ] `plugin/marketplace-skill-and-mcp-bundle`: Package `plugins/blast-radius-iac/` mirroring `plugins/aegis-mcp/` (`plugin.json`, `mcp_config.json`, `skills/blast-radius-iac/SKILL.md`, `rules/AGENTS.md`, `examples/policies/`, `assets/logo.svg`) as a publishable pre-deploy IaC & FinOps guardrail companion to `aegis-mcp`.
+- [x] `plugin/marketplace-skill-and-mcp-bundle`: Package `plugins/blast-radius-iac/` mirroring `plugins/aegis-mcp/` (`plugin.json`, `mcp_config.json`, `skills/blast-radius-iac/SKILL.md`, `rules/AGENTS.md`, `examples/policies/`, `assets/logo.svg`) as a publishable pre-deploy IaC & FinOps guardrail companion to `aegis-mcp`. (`feat/w51-p0-sprint`, `553fa0b`, `2026-12-14`)
 - [ ] `plugin/aegis-mcp-companion-hardening`: Refine skill workflows, policy templates, and end-to-end Aegis-MCP + BlastRadius-IaC integration improvements identified during W50 execution.
 
 ### Discovered SecOps / Maintenance Debt (L2 Parity)
