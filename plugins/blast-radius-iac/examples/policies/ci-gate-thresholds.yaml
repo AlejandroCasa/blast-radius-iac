@@ -1,0 +1,57 @@
+# BlastRadius-IaC pre-deploy CI gate presets.
+#
+# Each preset maps 1:1 onto `blast-radius check` flags. Pick a preset in CI and
+# pass its `args` after the plan path, e.g.
+#
+#   uv run blast-radius check plan.json --base base-plan.json \
+#     --max-blast-score 70 --fail-on-critical-path --max-finops-delta 500 \
+#     --sarif blast-radius.sarif --brief pr-brief.md
+#
+# Pair every preset with the Conftest bundle from
+# `blast-radius export-rego --target all --output-dir policy/`.
+version: 1
+
+presets:
+  dev:
+    description: Advisory gate for feature branches and sandboxes.
+    max_blast_score: 90
+    fail_on_critical_path: false
+    max_finops_delta_usd: 2000
+    conftest:
+      export_target: all
+      blocking: false
+      namespaces:
+        - blastradius.terraform
+        - blastradius.kubernetes
+        - blastradius.kubernetes.combined
+    args:
+      - "--max-blast-score"
+      - "90"
+      - "--max-finops-delta"
+      - "2000"
+      - "--sarif"
+      - "blast-radius.sarif"
+      - "--brief"
+      - "pr-brief.md"
+  prod:
+    description: Blocking gate for merges that deploy to production.
+    max_blast_score: 70
+    fail_on_critical_path: true
+    max_finops_delta_usd: 500
+    conftest:
+      export_target: all
+      blocking: true
+      namespaces:
+        - blastradius.terraform
+        - blastradius.kubernetes
+        - blastradius.kubernetes.combined
+    args:
+      - "--max-blast-score"
+      - "70"
+      - "--fail-on-critical-path"
+      - "--max-finops-delta"
+      - "500"
+      - "--sarif"
+      - "blast-radius.sarif"
+      - "--brief"
+      - "pr-brief.md"

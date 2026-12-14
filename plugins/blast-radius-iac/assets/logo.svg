@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="blast-radius-iac-logo-title">
+  <title id="blast-radius-iac-logo-title">BlastRadius-IaC concentric blast radius</title>
+  <rect x="2" y="2" width="124" height="124" rx="20" fill="#0E1116"/>
+  <circle cx="64" cy="64" r="50" fill="none" stroke="#3A4150" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="38" fill="none" stroke="#5B6478" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="26" fill="none" stroke="#E8833A" stroke-width="2.5"/>
+  <circle cx="64" cy="64" r="14" fill="#E8833A" fill-opacity="0.25" stroke="#E8833A" stroke-width="2"/>
+  <circle cx="64" cy="64" r="5" fill="#F4F1EA"/>
+  <path d="M64 8 V20 M64 108 V120 M8 64 H20 M108 64 H120" stroke="#5B6478" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M64 64 L90 38" stroke="#F4F1EA" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="90" cy="38" r="4" fill="#0E1116" stroke="#F4F1EA" stroke-width="2"/>
+  <circle cx="35" cy="84" r="3.5" fill="#5B6478"/>
+  <circle cx="98" cy="86" r="3.5" fill="#5B6478"/>
+</svg>

@@ -1,0 +1,66 @@
+# Aegis-MCP companion policy for the BlastRadius-IaC MCP server (production).
+#
+# Intended to run with AEGIS_ENVIRONMENT=prod and AEGIS_POLICY_MODE=enforce
+# when BlastRadius-IaC is wrapped by `app.stdio_wrap --server-name
+# blast-radius-iac`. Only the 4 read-only, offline analysis tools are reachable;
+# anything else (including tools added by a future server version) is denied
+# until this allowlist is reviewed.
+default_action: deny
+
+rules:
+  - server_name: "blast-radius-iac"
+    environments: [prod]
+    allow_tools:
+      - "analyze_iac"
+      - "simulate_compromise"
+      - "diff_plans"
+      - "export_rego"
+
+tool_constraints:
+  # Inline IaC payloads are capped so a single call cannot ship an entire
+  # monorepo of plans through the agent host.
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [prod]
+    max_bytes: 1048576
+  - server_name: "blast-radius-iac"
+    tool_name: "simulate_compromise"
+    environments: [prod]
+    max_bytes: 1048576
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [prod]
+    max_bytes: 2097152
+  - server_name: "blast-radius-iac"
+    tool_name: "export_rego"
+    environments: [prod]
+    max_bytes: 1048576
+
+rate_limits:
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [prod]
+    rate_limit:
+      capacity: 20
+      refill_per_sec: 0.5
+  - server_name: "blast-radius-iac"
+    tool_name: "simulate_compromise"
+    environments: [prod]
+    rate_limit:
+      capacity: 30
+      refill_per_sec: 1
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [prod]
+    rate_limit:
+      capacity: 10
+      refill_per_sec: 0.2
+    velocity_limit:
+      window_seconds: 60
+      max_reads: 10
+  - server_name: "blast-radius-iac"
+    tool_name: "export_rego"
+    environments: [prod]
+    rate_limit:
+      capacity: 5
+      refill_per_sec: 0.1

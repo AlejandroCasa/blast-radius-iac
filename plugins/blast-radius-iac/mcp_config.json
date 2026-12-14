@@ -1,0 +1,50 @@
+{
+  "mcpServers": {
+    "blast-radius-iac": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${BLAST_RADIUS_HOME}",
+        "python",
+        "-m",
+        "app.mcp_stdio",
+        "--db-path",
+        "${BLAST_RADIUS_DB_PATH}"
+      ]
+    },
+    "blast-radius-iac-aegis": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${AEGIS_MCP_HOME}",
+        "python",
+        "-m",
+        "app.stdio_wrap",
+        "--server-name",
+        "blast-radius-iac",
+        "--agent-id",
+        "${AEGIS_AGENT_ID}",
+        "--environment",
+        "prod",
+        "--policy",
+        "${AEGIS_POLICY_PATH}",
+        "--",
+        "uv",
+        "run",
+        "--directory",
+        "${BLAST_RADIUS_HOME}",
+        "python",
+        "-m",
+        "app.mcp_stdio"
+      ],
+      "env": {
+        "AEGIS_POLICY_PATH": "${AEGIS_POLICY_PATH}",
+        "AEGIS_POLICY_MODE": "enforce",
+        "AEGIS_ENVIRONMENT": "prod",
+        "AEGIS_SIGNING_KEY_PATH": "${AEGIS_SIGNING_KEY_PATH}"
+      }
+    }
+  }
+}

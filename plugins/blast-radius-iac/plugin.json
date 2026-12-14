@@ -1,0 +1,17 @@
+{
+  "name": "blast-radius-iac",
+  "displayName": "BlastRadius-IaC Pre-Deploy Guardrail",
+  "version": "0.1.0",
+  "description": "Deterministic, 100% offline pre-deploy security and FinOps guardrail for Terraform plans, Terraform HCL2, and Kubernetes manifests: attack-path and blast-radius simulation, PR diffs and briefs, SARIF CI gates, Conftest Rego export, and a read-only MCP server that pairs with the Aegis-MCP zero-trust firewall.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "AlejandroCasa"
+  },
+  "repository": "https://github.com/AlejandroCasa/blast-radius-iac",
+  "suggestedPrompts": [
+    "Analyze my terraform show -json plan with BlastRadius-IaC and list critical attack paths before I deploy",
+    "Diff the base and head plans of this PR and write a Security & FinOps brief with blast-score and monthly cost deltas",
+    "Export the BlastRadius-IaC Conftest Rego bundle for Terraform and Kubernetes and wire it into CI",
+    "Wrap the BlastRadius-IaC MCP server with Aegis-MCP using the read-only prod companion policy"
+  ]
+}
