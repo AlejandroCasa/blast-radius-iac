@@ -1,4 +1,4 @@
-.PHONY: install dev test check docker
+.PHONY: install dev test check security docker
 
 install:
 	uv sync --frozen
@@ -18,6 +18,10 @@ check:
 	uv run bandit -c pyproject.toml -r app/
 	uv run xenon --max-absolute B --max-modules A --max-average A app/
 	uv run pytest -q --cov=app --cov-fail-under=85
+
+security:
+	uvx zizmor .github/workflows/
+	uvx semgrep scan --config p/python --config p/owasp-top-ten --error app/
 
 docker:
 	docker build -t blast-radius-iac:local .

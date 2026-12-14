@@ -1,0 +1,14 @@
+# Semgrep ignore rules for BlastRadius-IaC.
+#
+# app/engine/fixtures/ holds deliberately vulnerable Terraform plans,
+# HCL and Kubernetes manifests (public S3 buckets, wildcard IAM/OIDC trust,
+# cluster-admin pods, unencrypted state). They are demo inputs for the
+# blast-radius engine, not executable source, so SAST findings there are
+# expected by design and would only hide real issues in app/ code.
+app/engine/fixtures/
+
+# Non-source directories: virtualenv, VCS metadata, and tests (tests use
+# intentionally insecure literals and fixtures to exercise the analyzer).
+.venv/
+.git/
+tests/
