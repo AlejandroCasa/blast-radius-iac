@@ -109,8 +109,9 @@ def test_mcp_config_defines_direct_stdio_server() -> None:
     servers = _json("mcp_config.json")["mcpServers"]
 
     assert set(servers) == {"blast-radius-iac", "blast-radius-iac-aegis"}
+    assert servers["blast-radius-iac"]["command"] == "uv"
+    assert servers["blast-radius-iac-aegis"]["command"] == "uvx"
     for server in servers.values():
-        assert server["command"] == "uv"
         assert all(isinstance(arg, str) for arg in server["args"])
     assert servers["blast-radius-iac"]["args"] == [
         "run",
@@ -130,11 +131,12 @@ def test_mcp_config_aegis_entry_wraps_blast_radius_stdio() -> None:
     split = args.index("--")
     wrapper, child = args[:split], args[split + 1 :]
 
-    assert _flag_value(wrapper, "-m") == "app.stdio_wrap"
+    assert wrapper[:3] == ["--from", "aegis-mcp-gateway==1.0.0", "aegis-mcp-wrap"]
     assert _flag_value(wrapper, "--server-name") == "blast-radius-iac"
     assert _flag_value(wrapper, "--agent-id") == "${AEGIS_AGENT_ID}"
     assert _flag_value(wrapper, "--environment") == "prod"
     assert _flag_value(wrapper, "--policy") == "${AEGIS_POLICY_PATH}"
+    assert _flag_value(wrapper, "--db-path") == "${AEGIS_DB_PATH}"
     assert child == [
         "uv",
         "run",
@@ -143,6 +145,8 @@ def test_mcp_config_aegis_entry_wraps_blast_radius_stdio() -> None:
         "python",
         "-m",
         "app.mcp_stdio",
+        "--db-path",
+        "${BLAST_RADIUS_DB_PATH}",
     ]
     assert wrapped["env"]["AEGIS_POLICY_MODE"] == "enforce"
     assert wrapped["env"]["AEGIS_ENVIRONMENT"] == "prod"
@@ -181,7 +185,13 @@ def test_skill_frontmatter_has_name_and_description() -> None:
         "blast-radius export-rego",
         "conftest test",
         "app.stdio_wrap",
+        "uvx --from aegis-mcp-gateway==1.0.0 aegis-mcp-wrap",
+        "aegis-mcp-scan",
+        "/api/v1/policies/replay",
+        "AEGIS_POLICY_MODE=monitor",
         "aegis-companion-prod.yaml",
+        "aegis-companion-dev.yaml",
+        "app.mcp.companion",
         *sorted(MCP_TOOL_NAMES),
         *sorted(REGO_PACKAGES),
     ],
@@ -246,7 +256,11 @@ def test_relative_link_extraction_skips_external_and_anchor_targets() -> None:
 def test_example_policies_include_required_files() -> None:
     names = {path.name for path in POLICIES.glob("*.yaml")}
 
-    assert {"aegis-companion-prod.yaml", "ci-gate-thresholds.yaml"} <= names
+    assert {
+        "aegis-companion-prod.yaml",
+        "aegis-companion-dev.yaml",
+        "ci-gate-thresholds.yaml",
+    } <= names
 
 
 @pytest.mark.parametrize(

@@ -1,10 +1,17 @@
 # Aegis-MCP companion policy for the BlastRadius-IaC MCP server (production).
 #
 # Intended to run with AEGIS_ENVIRONMENT=prod and AEGIS_POLICY_MODE=enforce
-# when BlastRadius-IaC is wrapped by `app.stdio_wrap --server-name
-# blast-radius-iac`. Only the 4 read-only, offline analysis tools are reachable;
-# anything else (including tools added by a future server version) is denied
-# until this allowlist is reviewed.
+# when BlastRadius-IaC is wrapped by Aegis-MCP v1.0.0 (`aegis-mcp-wrap` or
+# `python -m app.stdio_wrap`) with `--server-name blast-radius-iac`. Only the 4
+# read-only, offline analysis tools are reachable; anything else (including
+# tools added by a future server version) is denied until this allowlist is
+# reviewed. Roll it out from `aegis-companion-dev.yaml` via
+# monitor -> replay -> enforce.
+#
+# Verify offline before deploying:
+#   uv run python -m app.mcp.companion verify-policy \
+#     plugins/blast-radius-iac/examples/policies/aegis-companion-prod.yaml \
+#     --environment prod
 default_action: deny
 
 rules:
@@ -15,6 +22,11 @@ rules:
       - "simulate_compromise"
       - "diff_plans"
       - "export_rego"
+  # Defense in depth: deny_tools always win over allow_tools, so a mutating
+  # tool can never become reachable through a careless allowlist glob.
+  - server_name: "blast-radius-iac"
+    environments: [prod]
+    deny_tools: ["*_apply*", "*_destroy*", "*_delete*", "*_write*"]
 
 tool_constraints:
   # Inline IaC payloads are capped so a single call cannot ship an entire
@@ -35,6 +47,20 @@ tool_constraints:
     tool_name: "export_rego"
     environments: [prod]
     max_bytes: 1048576
+
+taint_rules:
+  # Terraform plans and state expose account ids, ARNs, network layout, and
+  # occasionally secrets. Results of these tools are private data: once a
+  # session also holds untrusted web content, Aegis-MCP denies every egress
+  # sink (lethal trifecta defense).
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [prod]
+    roles: [private_data]
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [prod]
+    roles: [private_data]
 
 rate_limits:
   - server_name: "blast-radius-iac"

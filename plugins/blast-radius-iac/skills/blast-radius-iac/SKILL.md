@@ -129,18 +129,77 @@ commit `policy/` and fail CI when a re-export produces a diff.
 ## 5. Companion integration with Aegis-MCP
 
 On shared or production agent hosts, never expose BlastRadius-IaC directly.
-Wrap it with the Aegis-MCP `stdio` firewall and the bundled read-only policy:
+Wrap it with the Aegis-MCP `stdio` firewall and the bundled read-only policy.
+
+**Zero-clone (`uvx`, Aegis-MCP `v1.0.0`)**. This matches the
+`blast-radius-iac-aegis` entry in `mcp_config.json`:
 
 ```bash
-uv run --directory "${AEGIS_MCP_HOME}" python -m app.stdio_wrap \
+uvx --from aegis-mcp-gateway==1.0.0 aegis-mcp-wrap \
   --server-name blast-radius-iac --agent-id "${AEGIS_AGENT_ID}" \
-  --environment prod \
+  --environment prod --db-path "${AEGIS_DB_PATH}" \
   --policy "${BLAST_RADIUS_HOME}/plugins/blast-radius-iac/examples/policies/aegis-companion-prod.yaml" \
   -- uv run --directory "${BLAST_RADIUS_HOME}" python -m app.mcp_stdio
 ```
 
-`examples/policies/aegis-companion-prod.yaml` is the `prod-strict` policy for
-this server. It sets `default_action: deny`, allowlists exactly the 4 tools
-above, caps argument size with `max_bytes`, and rate-limits `analyze_iac` and
-`diff_plans`. Blocked calls return JSON-RPC error `-32003`, and every call is
-recorded in the Aegis-MCP hash-chained audit ledger.
+**Local Aegis-MCP checkout (`--directory`)**:
+
+```bash
+uv run --directory "${AEGIS_MCP_HOME}" python -m app.stdio_wrap \
+  --server-name blast-radius-iac --agent-id "${AEGIS_AGENT_ID}" \
+  --environment prod --db-path "${AEGIS_DB_PATH}" \
+  --policy "${BLAST_RADIUS_HOME}/plugins/blast-radius-iac/examples/policies/aegis-companion-prod.yaml" \
+  -- uv run --directory "${BLAST_RADIUS_HOME}" python -m app.mcp_stdio
+```
+
+`examples/policies/aegis-companion-prod.yaml` is the `prod` policy for this
+server:
+
+- It sets `default_action: deny` and allowlists exactly the 4 tools above.
+- A `deny_tools` clause (`*_apply*`, `*_destroy*`, `*_delete*`, `*_write*`)
+  wins over any allowlist.
+- Its `taint_rules` classify `analyze_iac` and `diff_plans` as `private_data`.
+  If a session holding plan or state data also reads untrusted web content,
+  Aegis-MCP denies every egress sink (lethal trifecta defense).
+- It caps argument size with `max_bytes` and rate-limits every tool.
+
+Blocked calls return JSON-RPC error `-32003`, and every call is recorded in the
+Aegis-MCP hash-chained audit ledger.
+
+**Pre-flight scan**. Run this before approving the server on a host. Exit code
+`1` means findings at or above `--fail-on`:
+
+```bash
+uvx --from aegis-mcp-gateway==1.0.0 aegis-mcp-scan \
+  --url http://127.0.0.1:8080/mcp --fail-on high
+# offline alternative
+uv run python -m app.mcp.companion manifest > blast-radius-manifest.json
+uvx --from aegis-mcp-gateway==1.0.0 aegis-mcp-scan \
+  --manifest blast-radius-manifest.json --fail-on high
+```
+
+**Rollout: monitor -> replay -> enforce**:
+
+1. **Monitor**. Wrap with `examples/policies/aegis-companion-dev.yaml`,
+   `--environment staging` (or `dev`), and `AEGIS_POLICY_MODE=monitor`. Calls
+   are audited with `would_block` and never blocked.
+2. **Replay**. Point the Aegis-MCP HTTP gateway at the same `AEGIS_DB_PATH`
+   ledger, then `POST /api/v1/policies/replay` with
+   `{"policy_yaml": "<candidate>", "server_name": "blast-radius-iac"}` and
+   `X-API-Key: ${AEGIS_API_KEY}`. Continue only when `newly_blocked_count` is
+   `0` for legitimate traffic. Replay evaluates each entry in its recorded
+   environment.
+3. **Enforce**. Switch to `AEGIS_POLICY_MODE=enforce`, then promote to
+   `aegis-companion-prod.yaml` with `--environment prod` and
+   `AEGIS_SIGNING_KEY_PATH` set.
+
+Verify everything offline before deploying. None of these commands needs
+Aegis-MCP installed:
+
+```bash
+uv run python -m app.mcp.companion verify-policy \
+  plugins/blast-radius-iac/examples/policies/aegis-companion-prod.yaml --environment prod
+uv run python -m app.mcp.companion verify-policy \
+  plugins/blast-radius-iac/examples/policies/aegis-companion-dev.yaml --environment staging
+uv run python -m app.mcp.companion audit-tools
+```

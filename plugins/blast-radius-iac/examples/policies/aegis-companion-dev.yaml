@@ -1,0 +1,90 @@
+# Aegis-MCP companion policy for the BlastRadius-IaC MCP server (dev / staging).
+#
+# Shadow-rollout starter. Run it with AEGIS_ENVIRONMENT=dev (or staging) and
+# AEGIS_POLICY_MODE=monitor: every call is evaluated and audited, violations
+# are recorded with would_block=true, but nothing is blocked. Then:
+#
+#   1. monitor - collect real agent traffic in the Aegis-MCP audit ledger.
+#   2. replay  - POST a candidate policy to /api/v1/policies/replay and confirm
+#                newly_blocked_count is 0 for legitimate traffic.
+#   3. enforce - switch AEGIS_POLICY_MODE=enforce here, then promote to
+#                aegis-companion-prod.yaml with AEGIS_ENVIRONMENT=prod.
+#
+# The allowlist, deny globs, taint classification, and max_bytes caps match
+# the prod policy so monitor-mode would_block signals predict prod enforcement.
+# Only the rate limits are looser for interactive exploration.
+#
+# Verify offline:
+#   uv run python -m app.mcp.companion verify-policy \
+#     plugins/blast-radius-iac/examples/policies/aegis-companion-dev.yaml \
+#     --environment dev
+default_action: allow
+
+rules:
+  - server_name: "blast-radius-iac"
+    environments: [dev, staging]
+    allow_tools:
+      - "analyze_iac"
+      - "simulate_compromise"
+      - "diff_plans"
+      - "export_rego"
+  - server_name: "blast-radius-iac"
+    environments: [dev, staging]
+    deny_tools: ["*_apply*", "*_destroy*", "*_delete*", "*_write*"]
+
+tool_constraints:
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [dev, staging]
+    max_bytes: 1048576
+  - server_name: "blast-radius-iac"
+    tool_name: "simulate_compromise"
+    environments: [dev, staging]
+    max_bytes: 1048576
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [dev, staging]
+    max_bytes: 2097152
+  - server_name: "blast-radius-iac"
+    tool_name: "export_rego"
+    environments: [dev, staging]
+    max_bytes: 1048576
+
+taint_rules:
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [dev, staging]
+    roles: [private_data]
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [dev, staging]
+    roles: [private_data]
+
+rate_limits:
+  - server_name: "blast-radius-iac"
+    tool_name: "analyze_iac"
+    environments: [dev, staging]
+    rate_limit:
+      capacity: 60
+      refill_per_sec: 2
+  - server_name: "blast-radius-iac"
+    tool_name: "simulate_compromise"
+    environments: [dev, staging]
+    rate_limit:
+      capacity: 120
+      refill_per_sec: 4
+  - server_name: "blast-radius-iac"
+    tool_name: "diff_plans"
+    environments: [dev, staging]
+    rate_limit:
+      capacity: 30
+      refill_per_sec: 1
+    velocity_limit:
+      window_seconds: 60
+      max_reads: 30
+  - server_name: "blast-radius-iac"
+    tool_name: "export_rego"
+    environments: [dev, staging]
+    rate_limit:
+      capacity: 20
+      refill_per_sec: 0.5

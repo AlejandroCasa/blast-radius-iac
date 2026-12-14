@@ -14,14 +14,11 @@
       ]
     },
     "blast-radius-iac-aegis": {
-      "command": "uv",
+      "command": "uvx",
       "args": [
-        "run",
-        "--directory",
-        "${AEGIS_MCP_HOME}",
-        "python",
-        "-m",
-        "app.stdio_wrap",
+        "--from",
+        "aegis-mcp-gateway==1.0.0",
+        "aegis-mcp-wrap",
         "--server-name",
         "blast-radius-iac",
         "--agent-id",
@@ -30,6 +27,8 @@
         "prod",
         "--policy",
         "${AEGIS_POLICY_PATH}",
+        "--db-path",
+        "${AEGIS_DB_PATH}",
         "--",
         "uv",
         "run",
@@ -37,7 +36,9 @@
         "${BLAST_RADIUS_HOME}",
         "python",
         "-m",
-        "app.mcp_stdio"
+        "app.mcp_stdio",
+        "--db-path",
+        "${BLAST_RADIUS_DB_PATH}"
       ],
       "env": {
         "AEGIS_POLICY_PATH": "${AEGIS_POLICY_PATH}",
