@@ -417,3 +417,66 @@ class WhatIfResponse(BaseModel):
     available_toggles: list[WhatIfToggle]
     active_toggles: list[str]
     simulated: AnalysisResult
+
+
+# --------------------------------------------------------------------------- #
+# PR Security & FinOps Brief export
+# --------------------------------------------------------------------------- #
+
+BriefSource = Literal["scenario", "payload", "snapshots", "inline"]
+BriefMode = Literal["analysis", "diff"]
+SvgSource = Literal["client", "generated"]
+
+MAX_SVG_CHARS = 2_000_000
+
+
+class BriefRequest(DiffRequest):
+    """Export a GitHub PR-ready Markdown brief for one analysis or a PR diff.
+
+    Exactly one source must be supplied: ``scenario_id``, an inline ``payload``,
+    or a base/head pair (snapshot ids or inline payloads, as for ``/diff``).
+    ``svg_markup`` optionally carries the cockpit's standalone SVG export; it is
+    sanitized before embedding and replaced by a server-rendered summary card
+    when absent or unusable. Resolution is performed by :meth:`source` so the
+    API can answer ambiguous requests with ``400``.
+    """
+
+    scenario_id: str | None = Field(default=None, min_length=1, max_length=120)
+    payload: str | None = Field(default=None, max_length=MAX_PAYLOAD_CHARS)
+    format: RequestFormat = "auto"
+    scenario_name: str = Field(default="custom-plan", min_length=1, max_length=120)
+    svg_markup: str | None = Field(default=None, max_length=MAX_SVG_CHARS)
+
+    def source(self) -> BriefSource:
+        """Resolve the brief source or raise ``ValueError`` if ambiguous."""
+        diff_fields = (
+            self.base_snapshot_id,
+            self.head_snapshot_id,
+            self.base_payload,
+            self.head_payload,
+        )
+        has_diff = any(value is not None for value in diff_fields)
+        singles: list[BriefSource] = []
+        if self.scenario_id is not None:
+            singles.append("scenario")
+        if self.payload is not None:
+            singles.append("payload")
+        if len(singles) + int(has_diff) != 1:
+            raise ValueError(
+                "supply exactly one of scenario_id, payload, "
+                "or a base/head pair for a PR diff brief"
+            )
+        return self.mode() if has_diff else singles[0]
+
+
+class BriefResponse(BaseModel):
+    """A deterministic GitHub PR-ready Markdown security and FinOps brief."""
+
+    filename: str
+    title: str
+    mode: BriefMode
+    markdown: str
+    blast_radius_score: int = Field(ge=0, le=100)
+    monthly_cost_usd: float
+    svg_source: SvgSource
+    svg_markup: str

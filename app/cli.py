@@ -1,6 +1,7 @@
 """Zero-server deterministic CLI.
 
-* ``blast-radius check <target>`` - analyze IaC and enforce CI gates.
+* ``blast-radius check <target>`` - analyze IaC and enforce CI gates (optionally
+  emitting SARIF and a PR Security & FinOps Markdown brief).
 * ``blast-radius export-rego`` - export catalog OPA/Rego policies for Conftest.
 
 Exit codes:
@@ -23,6 +24,7 @@ from typing import TextIO, cast, get_args
 from app import __version__
 from app.config import get_settings
 from app.engine.analyzer import analyze_payload
+from app.engine.brief import build_analysis_brief, build_diff_brief
 from app.engine.diff import diff_analyses
 from app.engine.gates import GateOutcome, GateThresholds, evaluate_gates, gates_passed
 from app.engine.hybrid import analyze_hybrid
@@ -36,6 +38,8 @@ from app.engine.sarif import render_sarif_json
 from app.engine.scenarios import UnknownScenarioError, analyze_scenario
 from app.schemas import (
     AnalysisResult,
+    BriefResponse,
+    DiffResponse,
     GraphDiffResult,
     RegoBundle,
     RegoExportTarget,
@@ -75,6 +79,7 @@ class CheckReport:
     diff: GraphDiffResult | None
     gates: list[GateOutcome]
     snapshot: tuple[SnapshotDetail, bool] | None
+    base: AnalysisResult | None = None
 
     @property
     def passed(self) -> bool:
@@ -140,6 +145,11 @@ def _add_gate_args(check: argparse.ArgumentParser) -> None:
 def _add_output_args(check: argparse.ArgumentParser) -> None:
     check.add_argument("--output", choices=OUTPUTS, default="text")
     check.add_argument("--sarif", metavar="PATH", help="write SARIF ('-' = stdout)")
+    check.add_argument(
+        "--brief",
+        metavar="PATH",
+        help="write the PR Security & FinOps Markdown brief ('-' = stdout)",
+    )
     check.add_argument(
         "--save-snapshot", action="store_true", help="persist the head analysis"
     )
@@ -259,12 +269,15 @@ def run_check(args: argparse.Namespace) -> CheckReport:
     name = args.name or default_name(args.target)
     head = analyze_source(args.target, args.format, args.k8s, name)
     diff = None
+    base_result = None
     if args.base is not None:
         base_name = f"{name}-base"
         base = analyze_source(args.base, args.base_format, args.base_k8s, base_name)
-        diff = diff_analyses(base.result, head.result)
+        base_result = base.result
+        diff = diff_analyses(base_result, head.result)
     gates = evaluate_gates(head.result, diff, thresholds_from(args))
-    return CheckReport(head.result, diff, gates, _snapshot(args, head))
+    snapshot = _snapshot(args, head)
+    return CheckReport(head.result, diff, gates, snapshot, base_result)
 
 
 # --------------------------------------------------------------------------- #
@@ -342,13 +355,42 @@ def write_sarif(report: CheckReport, args: argparse.Namespace, out: TextIO) -> N
     if args.sarif == "-":
         out.write(content)
         return
-    destination = Path(args.sarif)
+    _write_artifact(args.sarif, content)
+
+
+def _write_artifact(raw_path: str, content: str) -> None:
+    destination = Path(raw_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(content, encoding="utf-8")
 
 
+def render_brief(report: CheckReport) -> BriefResponse:
+    """PR Security & FinOps Brief: a PR diff brief with ``--base``, else single."""
+    if report.diff is None or report.base is None:
+        return build_analysis_brief(report.head)
+    response = DiffResponse(
+        base_snapshot_id=None,
+        head_snapshot_id=None,
+        base=report.base,
+        head=report.head,
+        diff=report.diff,
+    )
+    return build_diff_brief(response)
+
+
+def write_brief(report: CheckReport, args: argparse.Namespace, out: TextIO) -> None:
+    """Honour ``--brief PATH`` (``-`` writes the Markdown to stdout)."""
+    if args.brief is None:
+        return
+    content = render_brief(report).markdown
+    if args.brief == "-":
+        out.write(content)
+        return
+    _write_artifact(args.brief, content)
+
+
 def emit(report: CheckReport, args: argparse.Namespace, out: TextIO) -> None:
-    """Write the selected ``--output`` and the optional ``--sarif`` report."""
+    """Write the selected ``--output`` plus optional ``--sarif``/``--brief``."""
     if args.output == "json":
         out.write(render_json(report))
     elif args.output == "sarif":
@@ -356,6 +398,7 @@ def emit(report: CheckReport, args: argparse.Namespace, out: TextIO) -> None:
     else:
         out.write(render_text(report))
     write_sarif(report, args, out)
+    write_brief(report, args, out)
 
 
 # --------------------------------------------------------------------------- #

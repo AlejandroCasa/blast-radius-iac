@@ -129,6 +129,26 @@ export function exportSvg(graph, meta) {
   return filename;
 }
 
+/** Serialized standalone SVG for the PR brief, or null when no graph is rendered. */
+export function briefSvgMarkup(graph, meta) {
+  try {
+    return serializeSvg(buildStandaloneSvg(graph, meta).svg);
+  } catch {
+    return null;
+  }
+}
+
+const BRIEF_FILENAME = /^blastradius-[a-z0-9-]+-brief\.md$/;
+
+/** Download a BriefResponse as `blastradius-<slug>-brief.md`. */
+export function downloadBrief(brief) {
+  const filename = BRIEF_FILENAME.test(brief.filename)
+    ? brief.filename
+    : `blastradius-${slugify(brief.title)}-brief.md`;
+  triggerDownload(new Blob([brief.markdown], { type: "text/markdown;charset=utf-8" }), filename);
+  return filename;
+}
+
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const image = new Image();

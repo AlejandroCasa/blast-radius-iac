@@ -9,6 +9,7 @@ import {
   createSnapshot,
   diffPayloads,
   diffSnapshots,
+  exportBrief,
   fetchDiffSample,
   fetchHealth,
   fetchHybridSample,
@@ -29,7 +30,7 @@ import {
   syncDiffPanel,
 } from "./diff.js";
 import { formatUsd, h, mount, severityForScore } from "./dom.js";
-import { exportPng, exportSvg } from "./export.js";
+import { briefSvgMarkup, downloadBrief, exportPng, exportSvg } from "./export.js";
 import { BlastGraph } from "./graph.js";
 import { Inspector } from "./inspector.js";
 import { WhatIfPanel } from "./whatif.js";
@@ -55,7 +56,10 @@ const state = {
   overlay: true,
   selectedNodeId: null,
   selectedImpact: null,
-  /** PR diff mode: { response, merged, activeKey, previous: {result, scenarioId} | null } */
+  /**
+   * PR diff mode: { response, merged, activeKey, source, previous: {result, scenarioId} | null }.
+   * `source` re-plays the diff for the PR brief: `{ baseSnapshotId, headSnapshotId }` or `{ base, head }`.
+   */
   diff: null,
   /** Cross-layer identity pivot chains of `result` (empty in PR diff mode). */
   chains: [],
@@ -492,13 +496,13 @@ function selectDiffPath(key) {
   refreshHighlight();
 }
 
-function enterDiffMode(response) {
+function enterDiffMode(response, source = null) {
   const baseline = state.baseline ?? state.result;
   const previous = state.diff?.previous ?? (baseline ? { result: baseline, scenarioId: state.scenarioId } : null);
   whatIf.disable();
   state.whatif = null;
   const merged = buildMergedDiffGraph(response);
-  state.diff = { response, merged, activeKey: null, previous };
+  state.diff = { response, merged, activeKey: null, source, previous };
   state.result = merged;
   state.scenarioId = null;
   state.selectedNodeId = null;
@@ -593,6 +597,44 @@ async function runExport(kind) {
     toast(`Exported ${filename}`);
   } catch (error) {
     toast(`Export failed: ${error.message}`, "error");
+  }
+}
+
+/** Where the PR brief is re-played from: the active PR diff, scenario, or custom payload. */
+function briefSource() {
+  if (state.diff) {
+    const { source, response } = state.diff;
+    if (source) {
+      return source;
+    }
+    const { base_snapshot_id: baseSnapshotId, head_snapshot_id: headSnapshotId } = response;
+    return baseSnapshotId && headSnapshotId ? { baseSnapshotId, headSnapshotId } : null;
+  }
+  return whatIfSource(state.baseline, state.scenarioId);
+}
+
+/**
+ * 1-click PR Security & FinOps Brief: capture the live standalone SVG, ask the
+ * engine for the Markdown brief, and download `blastradius-<slug>-brief.md`.
+ * What-If simulations are not re-playable server-side, so the brief then covers
+ * the un-simulated baseline and the server renders a matching summary card.
+ */
+async function runBriefExport() {
+  const source = state.result ? briefSource() : null;
+  if (!source) {
+    toast(state.result ? "This view cannot be exported as a PR brief" : "Load a scenario before exporting", "error");
+    return;
+  }
+  const button = $("btn-export-brief");
+  button.disabled = true;
+  try {
+    const svgMarkup = state.whatif ? null : briefSvgMarkup(graph, exportMeta());
+    const filename = downloadBrief(await exportBrief(source, svgMarkup));
+    toast(state.whatif ? `Exported ${filename} (un-simulated baseline)` : `Exported ${filename}`);
+  } catch (error) {
+    toast(`Brief export failed: ${error.message}`, "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -758,7 +800,7 @@ function inlineSide(prefix) {
   };
 }
 
-/** Validate the form and return `{ run }` or `{ error }`. */
+/** Validate the form and return `{ run, source }` or `{ error }`. */
 function diffRequest() {
   if (diffForm.mode === "snapshots") {
     const baseId = $("diff-base-snapshot").value;
@@ -769,14 +811,17 @@ function diffRequest() {
     if (baseId === headId) {
       return { error: "Pick two different snapshots to compare." };
     }
-    return { run: () => diffSnapshots(baseId, headId) };
+    return {
+      run: () => diffSnapshots(baseId, headId),
+      source: { baseSnapshotId: baseId, headSnapshotId: headId },
+    };
   }
   const base = inlineSide("base");
   const head = inlineSide("head");
   if (!base.payload.trim() || !head.payload.trim()) {
     return { error: "Paste both a base (before) and a head (after) payload, or use Load Sample PR." };
   }
-  return { run: () => diffPayloads({ base, head }) };
+  return { run: () => diffPayloads({ base, head }), source: { base, head } };
 }
 
 function diffToast(response) {
@@ -795,7 +840,7 @@ async function runDiff() {
   setDiffError("");
   try {
     const response = await request.run();
-    enterDiffMode(response);
+    enterDiffMode(response, request.source);
     closeDiffModal();
     toast(diffToast(response), response.diff.status === "regressed" ? "error" : "ok");
   } catch (error) {
@@ -894,6 +939,7 @@ function init() {
   wireDiffModal();
   $("btn-export-svg").addEventListener("click", () => runExport("svg"));
   $("btn-export-png").addEventListener("click", () => runExport("png"));
+  $("btn-export-brief").addEventListener("click", runBriefExport);
   document.addEventListener("keydown", onKeydown);
   loadHealth();
   loadCatalog();

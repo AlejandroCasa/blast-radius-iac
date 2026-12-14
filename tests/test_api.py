@@ -434,3 +434,129 @@ def test_diff_sample_shows_resolved_and_introduced_paths() -> None:
     assert diff["blast_radius_delta"] < 0
     assert diff["status"] == "regressed"
     assert diff["added_nodes"] and diff["removed_nodes"] and diff["changed_nodes"]
+
+
+# --------------------------------------------------------------------------- #
+# PR Security & FinOps Brief
+# --------------------------------------------------------------------------- #
+
+BRIEF_KEYS = {
+    "filename",
+    "title",
+    "mode",
+    "markdown",
+    "blast_radius_score",
+    "monthly_cost_usd",
+    "svg_source",
+    "svg_markup",
+}
+DIFF_SAMPLE_KEYS = (
+    "base_payload",
+    "head_payload",
+    "base_format",
+    "head_format",
+    "base_name",
+    "head_name",
+)
+
+
+def _brief(body: dict[str, Any]) -> dict[str, Any]:
+    response = client.post("/api/v1/brief", json=body)
+    assert response.status_code == 200, response.text
+    payload: dict[str, Any] = response.json()
+    assert set(payload) == BRIEF_KEYS
+    return payload
+
+
+def test_scenario_brief_endpoint_and_404() -> None:
+    response = client.get(f"/api/v1/scenarios/{LAMBDA_ID}/brief")
+    assert response.status_code == 200
+    brief = response.json()
+    assert brief["title"] == get_scenario(LAMBDA_ID).name
+    assert brief["filename"] == "blastradius-public-s3-over-privileged-lambda-brief.md"
+    assert brief["mode"] == "analysis"
+    assert brief["svg_source"] == "generated"
+    assert "## Critical & high attack paths" in brief["markdown"]
+    assert client.get("/api/v1/scenarios/unknown/brief").status_code == 404
+
+
+def test_brief_for_scenario_with_client_svg_is_sanitized() -> None:
+    svg = '<svg viewBox="0 0 4 4" onload="alert(1)"><script>x</script><g/></svg>'
+    brief = _brief({"scenario_id": TF_ID, "svg_markup": svg})
+    assert brief["svg_source"] == "client"
+    assert "script" not in brief["svg_markup"]
+    assert "onload" not in brief["svg_markup"]
+    scenario = client.get(f"/api/v1/scenarios/{TF_ID}").json()
+    assert brief["blast_radius_score"] == scenario["blast_radius_score"]
+
+
+def test_brief_for_inline_payload() -> None:
+    brief = _brief({"payload": _payload(LAMBDA_ID), "scenario_name": "my-plan"})
+    assert brief["title"] == "my-plan"
+    assert brief["filename"] == "blastradius-my-plan-brief.md"
+    assert brief["markdown"].startswith("# PR Security & FinOps Brief: my-plan")
+
+
+def test_brief_for_inline_pr_diff() -> None:
+    sample = client.get("/api/v1/diff/sample").json()
+    brief = _brief({key: sample[key] for key in DIFF_SAMPLE_KEYS})
+    md = brief["markdown"]
+    assert brief["mode"] == "diff"
+    assert brief["title"] == f"PR Diff {sample['base_name']} vs {sample['head_name']}"
+    assert "**Verdict: REGRESSED**" in md
+    assert "## Newly introduced attack paths" in md
+    assert "## Closed attack paths" in md
+    assert "/ mo**)" in md
+    assert "TOP NEWLY INTRODUCED ATTACK PATH" in brief["svg_markup"]
+
+
+@pytest.mark.usefixtures("store")
+def test_brief_for_snapshot_pr_diff() -> None:
+    base = _create(LAMBDA_ID, "base")
+    head = _create(TF_ID, "head")
+    brief = _brief({"base_snapshot_id": base["id"], "head_snapshot_id": head["id"]})
+    assert brief["mode"] == "diff"
+    assert brief["title"] == "PR Diff base vs head"
+    response = client.post(
+        "/api/v1/brief",
+        json={"base_snapshot_id": base["id"], "head_snapshot_id": "missing"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"scenario_id": TF_ID, "payload": "x"},
+        {"base_payload": "a"},
+        {"payload": "definitely not infrastructure"},
+        {"base_payload": "not iac", "head_payload": "still not iac"},
+    ],
+)
+def test_brief_rejects_invalid_requests_with_400(body: dict[str, Any]) -> None:
+    response = client.post("/api/v1/brief", json=body)
+    assert response.status_code == 400
+    assert response.json()["detail"]
+
+
+def test_brief_unknown_scenario_is_404() -> None:
+    response = client.post("/api/v1/brief", json={"scenario_id": "unknown"})
+    assert response.status_code == 404
+
+
+def test_brief_rejects_oversized_svg_with_422() -> None:
+    body = {"scenario_id": TF_ID, "svg_markup": "x" * 2_000_001}
+    assert client.post("/api/v1/brief", json=body).status_code == 422
+
+
+def test_brief_markdown_attachment() -> None:
+    response = client.post("/api/v1/brief/markdown", json={"scenario_id": TF_ID})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    filename = "blastradius-multi-az-rds-nat-gateway-cost-spike-brief.md"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="{filename}"'
+    )
+    assert response.text.startswith("# PR Security & FinOps Brief: ")
+    assert client.post("/api/v1/brief/markdown", json={}).status_code == 400

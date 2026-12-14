@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import PlainTextResponse
 
 from app.engine.analyzer import analyze_payload
+from app.engine.brief import build_analysis_brief, build_diff_brief
 from app.engine.catalog import catalog_metadata
 from app.engine.diff import diff_analyses
 from app.engine.hybrid import analyze_hybrid
@@ -15,6 +16,7 @@ from app.engine.scenarios import (
     SCENARIOS,
     UnknownScenarioError,
     analyze_scenario,
+    get_scenario,
     list_scenarios,
     load_hybrid_sample,
     load_pr_sample,
@@ -29,6 +31,8 @@ from app.schemas import (
     AnalysisResult,
     AnalyzeRequest,
     BlastRadiusImpact,
+    BriefRequest,
+    BriefResponse,
     CatalogMetadata,
     DemoScenarioSummary,
     DiffRequest,
@@ -311,3 +315,57 @@ def diff(request: DiffRequest, store: Store) -> DiffResponse:
     if mode == "snapshots":
         return _diff_from_snapshots(request, store)
     return _diff_inline(request)
+
+
+# --------------------------------------------------------------------------- #
+# PR Security & FinOps Brief
+# --------------------------------------------------------------------------- #
+
+
+def _scenario_brief(scenario_id: str, svg_markup: str | None = None) -> BriefResponse:
+    result = _scenario_or_404(scenario_id)
+    return build_analysis_brief(result, get_scenario(scenario_id).name, svg_markup)
+
+
+def _build_brief(request: BriefRequest, store: SnapshotStore) -> BriefResponse:
+    try:
+        source = request.source()
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+    svg = request.svg_markup
+    if source == "scenario":
+        return _scenario_brief(str(request.scenario_id), svg)
+    if source == "payload":
+        payload = str(request.payload)
+        result = _analyze_or_400(payload, request.format, request.scenario_name)
+        return build_analysis_brief(result, svg_markup=svg)
+    if source == "snapshots":
+        return build_diff_brief(_diff_from_snapshots(request, store), svg_markup=svg)
+    return build_diff_brief(_diff_inline(request), svg_markup=svg)
+
+
+@router.post("/brief", response_model=BriefResponse)
+def brief(request: BriefRequest, store: Store) -> BriefResponse:
+    """GitHub PR-ready Markdown security and FinOps brief (analysis or PR diff)."""
+    return _build_brief(request, store)
+
+
+@router.post(
+    "/brief/markdown",
+    response_class=PlainTextResponse,
+    responses={200: {"content": {"text/markdown": {}}, "description": "Brief"}},
+)
+def brief_markdown(request: BriefRequest, store: Store) -> PlainTextResponse:
+    """The same brief as a ``text/markdown`` attachment, ready to save."""
+    result = _build_brief(request, store)
+    return PlainTextResponse(
+        result.markdown,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{result.filename}"'},
+    )
+
+
+@router.get("/scenarios/{scenario_id}/brief", response_model=BriefResponse)
+def get_scenario_brief(scenario_id: str) -> BriefResponse:
+    """Quick PR brief export for a built-in scenario."""
+    return _scenario_brief(scenario_id)

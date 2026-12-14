@@ -430,3 +430,54 @@ def test_finops_gate_without_diff_is_a_config_error() -> None:
 def test_console_script_is_registered() -> None:
     scripts = entry_points(group="console_scripts", name="blast-radius")
     assert [script.value for script in scripts] == ["app.cli:main"]
+
+
+# --------------------------------------------------------------------------- #
+# --brief (PR Security & FinOps Markdown brief)
+# --------------------------------------------------------------------------- #
+
+
+def test_brief_file_for_single_analysis(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "reports" / "brief.md"
+    code, out, _ = _check(capsys, K8S_YAML, "--brief", str(destination))
+    assert code == EXIT_OK
+    assert "result: PASSED" in out
+    markdown = destination.read_text(encoding="utf-8")
+    assert markdown.startswith(
+        "# PR Security & FinOps Brief: exposed_k8s_pod_cluster_admin"
+    )
+    assert "Single-plan analysis." in markdown
+    assert "## Visual summary" in markdown
+
+
+def test_brief_file_for_pr_diff_alongside_sarif(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    brief = tmp_path / "brief.md"
+    sarif = tmp_path / "out.sarif"
+    code, _, _ = _check(
+        capsys,
+        COST_JSON,
+        "--base",
+        TF_JSON,
+        "--brief",
+        str(brief),
+        "--sarif",
+        str(sarif),
+    )
+    assert code == EXIT_OK
+    markdown = brief.read_text(encoding="utf-8")
+    assert "Before/After pull-request diff (head vs base)." in markdown
+    assert "| Signal | Base | Head | Delta |" in markdown
+    assert "## Closed attack paths" in markdown
+    assert json.loads(sarif.read_text(encoding="utf-8"))["version"] == "2.1.0"
+
+
+def test_brief_to_stdout_via_dash(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = _check(capsys, TF_JSON, "--output", "json", "--brief", "-")
+    assert code == EXIT_OK
+    document, brief = out.split("\n# PR Security & FinOps Brief: ", 1)
+    assert json.loads(document)["passed"] is True
+    assert brief.startswith("public_s3_overprivileged_lambda")

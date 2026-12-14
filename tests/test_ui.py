@@ -693,3 +693,44 @@ def test_rendering_never_uses_inner_html() -> None:
         source = client.get(asset).text
         assert "innerHTML" not in source
         assert "insertAdjacentHTML" not in source
+
+
+def test_cockpit_renders_export_pr_brief_button() -> None:
+    html = _cockpit_html()
+    match = re.search(
+        r'<button type="button" class="btn" id="btn-export-brief"[^>]*>(.*?)</button>',
+        html,
+        re.DOTALL,
+    )
+    assert match is not None
+    body = match.group(1)
+    assert '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">' in body
+    assert "Export PR Brief" in body
+    assert not EMOJI_PATTERN.search(body)
+    assert html.index('id="btn-export-png"') < html.index('id="btn-export-brief"')
+
+
+def test_api_module_exposes_brief_export() -> None:
+    source = client.get("/static/js/api.js").text
+    assert "export function exportBrief" in source
+    assert '"/api/v1/brief"' in source
+    for field in ("scenario_id", "base_snapshot_id", "base_payload", "svg_markup"):
+        assert field in source
+
+
+def test_export_module_downloads_markdown_brief() -> None:
+    source = client.get("/static/js/export.js").text
+    assert "export function briefSvgMarkup" in source
+    assert "buildStandaloneSvg(graph, meta)" in source
+    assert "export function downloadBrief" in source
+    assert "text/markdown" in source
+    assert "-brief.md" in source
+
+
+def test_app_module_wires_pr_brief_export() -> None:
+    source = client.get("/static/js/app.js").text
+    assert '$("btn-export-brief").addEventListener("click", runBriefExport)' in source
+    assert "exportBrief(source, svgMarkup)" in source
+    assert "briefSvgMarkup(graph, exportMeta())" in source
+    assert "downloadBrief(" in source
+    assert "enterDiffMode(response, request.source)" in source

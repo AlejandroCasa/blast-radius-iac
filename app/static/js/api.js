@@ -93,18 +93,48 @@ export function diffSnapshots(baseSnapshotId, headSnapshotId) {
   });
 }
 
+function inlineDiffBody({ base, head }) {
+  return {
+    base_payload: base.payload,
+    base_format: base.format,
+    base_name: base.name,
+    head_payload: head.payload,
+    head_format: head.format,
+    head_name: head.name,
+  };
+}
+
 /** POST /api/v1/diff (inline mode) -> DiffResponse */
 export function diffPayloads({ base, head }) {
   return request("/api/v1/diff", {
     method: "POST",
-    body: JSON.stringify({
-      base_payload: base.payload,
-      base_format: base.format,
-      base_name: base.name,
-      head_payload: head.payload,
-      head_format: head.format,
-      head_name: head.name,
-    }),
+    body: JSON.stringify(inlineDiffBody({ base, head })),
+  });
+}
+
+function briefSourceBody(source) {
+  if (source.scenarioId) {
+    return { scenario_id: source.scenarioId };
+  }
+  if (source.baseSnapshotId) {
+    return { base_snapshot_id: source.baseSnapshotId, head_snapshot_id: source.headSnapshotId };
+  }
+  if (source.base) {
+    return inlineDiffBody(source);
+  }
+  return { payload: source.payload, format: source.format, scenario_name: source.scenarioName };
+}
+
+/**
+ * POST /api/v1/brief -> BriefResponse (PR Security & FinOps Markdown brief).
+ * `source` is `{ scenarioId }`, `{ payload, format, scenarioName }`,
+ * `{ baseSnapshotId, headSnapshotId }`, or inline `{ base, head }` sides.
+ * `svgMarkup` is the live standalone SVG export, or null for a server card.
+ */
+export function exportBrief(source, svgMarkup = null) {
+  return request("/api/v1/brief", {
+    method: "POST",
+    body: JSON.stringify({ ...briefSourceBody(source), svg_markup: svgMarkup }),
   });
 }
 
