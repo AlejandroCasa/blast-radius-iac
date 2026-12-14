@@ -31,8 +31,8 @@
 
 ### Plugin, Skill & Ecosystem Refinements
 - [x] `plugin/marketplace-skill-and-mcp-bundle`: Package `plugins/blast-radius-iac/` mirroring `plugins/aegis-mcp/` (`plugin.json`, `mcp_config.json`, `skills/blast-radius-iac/SKILL.md`, `rules/AGENTS.md`, `examples/policies/`, `assets/logo.svg`) as a publishable pre-deploy IaC & FinOps guardrail companion to `aegis-mcp`. (`feat/w51-p0-sprint`, `553fa0b`, `2026-12-14`)
-- [ ] `plugin/aegis-mcp-companion-hardening`: Refine skill workflows, policy templates, and end-to-end Aegis-MCP + BlastRadius-IaC integration improvements identified during W50 execution.
+- [x] `plugin/aegis-mcp-companion-hardening`: Refine skill workflows, policy templates, and end-to-end Aegis-MCP + BlastRadius-IaC integration improvements identified during W50 execution. (`feat/w51-p0-sprint`, `bfc6be8`, `2026-12-14`)
 
 ### Discovered SecOps / Maintenance Debt (L2 Parity)
-- [ ] `ci/pin-workflow-actions-and-semgrepignore`: Pin GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`) to commit SHAs with `persist-credentials: false` (`zizmor` findings in `.github/workflows/ci.yml`), and add `.semgrepignore` scoping out intentionally vulnerable demo fixtures in `app/engine/fixtures/`.
-- [ ] `ui/playwright-browser-diff-smoke`: Manually/automatically click through Compare PR -> Load Sample PR, path highlight switching, and SVG/PNG 2x export in a real headless browser.
+- [x] `ci/pin-workflow-actions-and-semgrepignore`: Pin GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`) to commit SHAs with `persist-credentials: false` (`zizmor` findings in `.github/workflows/ci.yml`), and add `.semgrepignore` scoping out intentionally vulnerable demo fixtures in `app/engine/fixtures/`. (`feat/w51-p0-sprint`, `9342fa0`, `2026-12-14`)
+- [x] `ui/playwright-browser-diff-smoke`: Manually/automatically click through Compare PR -> Load Sample PR, path highlight switching, and SVG/PNG 2x export in a real headless browser. (`feat/w51-p0-sprint`, `72af284`, `2026-12-14`)
