@@ -188,11 +188,12 @@ def test_terraform_identity_metadata_without_score_changes() -> None:
     assert "irsa_subjects" not in nodes["aws_iam_role.plain"].metadata
     gcp = nodes["google_service_account.g"]
     assert gcp.category == "iam"
-    assert gcp.provider == "generic"
+    assert gcp.provider == "gcp"
     assert gcp.metadata["gcp_email"] == "g@p.iam.gserviceaccount.com"
     assert nodes["google_service_account.e"].metadata["gcp_email"] == "e@x.io"
     azure = nodes["azurerm_user_assigned_identity.a"]
     assert azure.category == "iam"
+    assert azure.provider == "azure"
     assert azure.metadata["azure_client_id"] == "cid"
 
 
@@ -495,7 +496,7 @@ def test_hybrid_sample_is_a_valid_hybrid_request(sample: HybridSample) -> None:
 
 
 def test_hybrid_sample_is_not_a_catalog_scenario() -> None:
-    assert len(list_scenarios()) == 3
+    assert len(list_scenarios()) == 6
     assert "hybrid-eks-irsa" not in {scenario.id for scenario in list_scenarios()}
 
 

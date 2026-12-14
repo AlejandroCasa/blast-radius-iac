@@ -73,6 +73,49 @@ SCENARIOS: tuple[Scenario, ...] = (
         fixture="multi_az_rds_nat_cost_spike.tfplan.json",
         format="terraform_json",
     ),
+    Scenario(
+        id="rag-vectordb-bedrock-vertex",
+        name="Exposed RAG Vector DB + Bedrock / Vertex AI",
+        tagline="Open API route to bedrock:*, public vectors, and Vertex admin",
+        description=(
+            "An unauthenticated API Gateway route invokes a RAG orchestrator "
+            'whose role grants bedrock:*, s3:*, and es:* on Resource "*", next '
+            "to a public, unencrypted OpenSearch k-NN vector domain. Account-wide "
+            "Workload Identity Federation lets the role impersonate a GCP service "
+            "account holding Vertex AI admin and project-wide storage admin over "
+            "a CMEK-less corpus bucket and a public Vector Search endpoint."
+        ),
+        fixture="rag_vectordb_bedrock_vertex.tfplan.json",
+        format="terraform_json",
+    ),
+    Scenario(
+        id="unencrypted-tfstate-wildcard-oidc",
+        name="Unencrypted TF State + Wildcard CI/CD OIDC",
+        tagline="Any acme-corp repo to iam:*, state, locks, and KMS",
+        description=(
+            "A GitHub Actions OIDC role trusts repo:acme-corp/* with no branch or "
+            "environment pin and carries iam:*, s3:*, dynamodb:*, and kms:* on "
+            'Resource "*", so any workflow in the org can rewrite the '
+            "unencrypted, unversioned production Terraform state bucket, its "
+            "DynamoDB lock table, the platform KMS key, and the deploy secret."
+        ),
+        fixture="unencrypted_tfstate_wildcard_oidc.tfplan.json",
+        format="terraform_json",
+    ),
+    Scenario(
+        id="k8s-gpu-inference-finops-spike",
+        name="K8s GPU Inference FinOps Spike",
+        tagline="24 fixed A100s behind a public, privileged vLLM pod",
+        description=(
+            "A public Ingress and LoadBalancer front a privileged vLLM Deployment "
+            "pinned to 6 fixed replicas x 4 A100 GPUs with no NetworkPolicy. Its "
+            "auto-mounted ServiceAccount token is bound to a cluster-wide "
+            "secret-reader, exposing model-registry, model-cache, and payments "
+            "secrets, while a NodePort publishes the GPU metrics exporter."
+        ),
+        fixture="k8s_gpu_inference_finops_spike.yaml",
+        format="kubernetes_yaml",
+    ),
 )
 
 SCENARIO_INDEX: dict[str, Scenario] = {scenario.id: scenario for scenario in SCENARIOS}

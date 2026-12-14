@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 from app.engine.catalog import (
     EC2_FALLBACK_TYPE,
+    OPENSEARCH_FALLBACK_TYPE,
     RDS_FALLBACK_CLASS,
     RIGHTSIZE_FLOOR,
     load_pricing,
@@ -40,9 +41,16 @@ LAMBDA_REQUEST_PER_MILLION: float = _RATES.lambda_request_per_million
 K8S_LB_MONTHLY: float = _RATES.k8s_lb_monthly
 K8S_VCPU_MONTH: float = _RATES.k8s_vcpu_month
 K8S_GIB_MONTH: float = _RATES.k8s_gib_month
+K8S_GPU_MONTH: float = _RATES.k8s_gpu_month
+GPU_AUTOSCALE_RATE: float = _RATES.gpu_autoscale_rate
+OPENSEARCH_GB_MONTH: float = _RATES.opensearch_gb_month
+GCS_GB_MONTH: float = _RATES.gcs_gb_month
+GPU_MIN_REPLICAS = 2
 
 RDS_HOURLY: dict[str, float] = dict(_PRICING.rds_hourly)
 EC2_HOURLY: dict[str, float] = dict(_PRICING.ec2_hourly)
+GPU_HOURLY: dict[str, float] = dict(_PRICING.gpu_hourly)
+OPENSEARCH_HOURLY: dict[str, float] = dict(_PRICING.opensearch_hourly)
 SIZE_LADDER: tuple[str, ...] = _PRICING.size_ladder
 
 RDS_RIGHTSIZE_FROM: str = _PRICING.rds_rightsize_from
@@ -112,11 +120,32 @@ def _k8s_service_cost(node: GraphNode) -> float:
     return K8S_LB_MONTHLY if node.metadata.get("service_type") == "LoadBalancer" else 0
 
 
+def gpu_month(model: str) -> float:
+    """Monthly on-demand price of one accelerator (catalog fallback if unknown)."""
+    hourly = GPU_HOURLY.get(model)
+    return hourly * HOURS_PER_MONTH if hourly is not None else K8S_GPU_MONTH
+
+
 def _k8s_workload_cost(node: GraphNode) -> float:
     replicas = _meta_float(node, "replicas", 1.0)
     cpu = _meta_float(node, "cpu_request_cores", 0.25) * K8S_VCPU_MONTH
     memory = _meta_float(node, "memory_request_gib", 0.5) * K8S_GIB_MONTH
-    return replicas * (cpu + memory)
+    model = str(node.metadata.get("gpu_model", ""))
+    gpu = _meta_float(node, "gpu_per_pod", 0.0) * gpu_month(model)
+    return replicas * (cpu + memory + gpu)
+
+
+def _opensearch_cost(node: GraphNode) -> float:
+    instance_type = str(node.metadata.get("instance_type", OPENSEARCH_FALLBACK_TYPE))
+    fallback = OPENSEARCH_HOURLY[OPENSEARCH_FALLBACK_TYPE]
+    hourly = OPENSEARCH_HOURLY.get(instance_type, fallback)
+    storage = _meta_float(node, "volume_size", 10.0) * OPENSEARCH_GB_MONTH
+    count = _meta_float(node, "instance_count", 1.0)
+    return count * (hourly * HOURS_PER_MONTH + storage)
+
+
+def _gcs_cost(_node: GraphNode) -> float:
+    return S3_ASSUMED_GB * GCS_GB_MONTH
 
 
 COST_MODELS: dict[str, Callable[[GraphNode], float]] = {
@@ -131,6 +160,8 @@ COST_MODELS: dict[str, Callable[[GraphNode], float]] = {
     "aws_eip": _flat(EIP_MONTHLY),
     "aws_secretsmanager_secret": _flat(SECRET_MONTHLY),
     "aws_kms_key": _flat(KMS_MONTHLY),
+    "aws_opensearch_domain": _opensearch_cost,
+    "google_storage_bucket": _gcs_cost,
     "Service": _k8s_service_cost,
 }
 
@@ -236,7 +267,23 @@ def _k8s_service_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
     )
 
 
+def _k8s_gpu_hint(node: GraphNode) -> Hint:
+    replicas = _meta_float(node, "replicas", 1.0)
+    model = str(node.metadata.get("gpu_model", "unknown")).upper()
+    total = round(replicas * _meta_float(node, "gpu_per_pod", 0.0))
+    if node.metadata.get("autoscaled") is True or replicas <= GPU_MIN_REPLICAS:
+        return f"Pack {model} inference with MIG / time-slicing; right-size.", 0.0
+    idle_share = (1 - GPU_MIN_REPLICAS / replicas) * GPU_AUTOSCALE_RATE
+    hint = (
+        f"{total}x {model} GPUs pinned by {round(replicas)} fixed replicas: scale on "
+        "queue depth (KEDA/HPA, minReplicas=2) and trial L4 / MIG slices."
+    )
+    return hint, node.monthly_cost_usd * idle_share
+
+
 def _k8s_workload_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
+    if _meta_float(node, "gpu_per_pod", 0.0) > 0:
+        return _k8s_gpu_hint(node)
     replicas = _meta_float(node, "replicas", 1.0)
     if replicas <= 2:
         return "Set requests from VPA recommendations.", 0.0
@@ -244,7 +291,23 @@ def _k8s_workload_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
     return "Use an HPA with minReplicas=2 instead of a fixed replica count.", saving
 
 
+def _opensearch_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
+    return (
+        "Cover steady vector-search nodes with Reserved Instances (~28%).",
+        node.monthly_cost_usd * SAVINGS_PLAN_RATE,
+    )
+
+
+def _gcs_hint(node: GraphNode, _: list[GraphNode]) -> Hint:
+    return (
+        "Enable GCS Autoclass and lifecycle rules for cold corpus objects.",
+        node.monthly_cost_usd * S3_TIERING_RATE,
+    )
+
+
 HINTS: dict[str, Callable[[GraphNode, list[GraphNode]], Hint]] = {
+    "aws_opensearch_domain": _opensearch_hint,
+    "google_storage_bucket": _gcs_hint,
     "aws_db_instance": _rds_hint,
     "aws_rds_cluster": _rds_hint,
     "aws_nat_gateway": _nat_hint,

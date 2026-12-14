@@ -29,6 +29,20 @@ WORKLOAD_IDENTITY_ANNOTATIONS: dict[str, str] = {
     "azure.workload.identity/client-id": "azure_client_id",
 }
 ROLE_ARN_NAME = re.compile(r":role/(?:.*/)?([^/]+)$")
+GPU_RESOURCE_KEYS: tuple[str, ...] = ("nvidia.com/gpu", "amd.com/gpu")
+GPU_MODEL_LABELS: tuple[str, ...] = (
+    "nvidia.com/gpu.product",
+    "cloud.google.com/gke-accelerator",
+    "karpenter.k8s.aws/instance-gpu-name",
+    "accelerator",
+)
+# Most specific first: ``l40s`` must win over ``l4``.
+GPU_MODELS: tuple[str, ...] = ("h100", "a100", "l40s", "a10g", "l4", "t4")
+GPU_UNKNOWN_MODEL = "unknown"
+GPU_FIXED_REPLICA_LIMIT = 2
+AUTOSCALER_KINDS: frozenset[str] = frozenset(
+    {"HorizontalPodAutoscaler", "ScaledObject"}
+)
 MEMORY_UNITS: dict[str, float] = {
     "Ki": 1 / (1024 * 1024),
     "Mi": 1 / 1024,
@@ -66,6 +80,7 @@ class ParseState:
     ingress_backends: list[tuple[str, str, list[str]]] = field(default_factory=list)
     bindings: list[tuple[str, JSONDict]] = field(default_factory=list)
     policies: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    autoscaled: set[tuple[str, str]] = field(default_factory=set)
 
 
 # --------------------------------------------------------------------------- #
@@ -258,6 +273,38 @@ def _resource_requests(draft: NodeDraft, pod_spec: JSONDict) -> None:
     draft.metadata["memory_request_gib"] = round(memory, 3)
 
 
+def _gpu_quantity(container: JSONDict, key: str) -> int:
+    resources = _as_dict(container.get("resources"))
+    requested = _as_dict(resources.get("requests"))
+    raw = _as_dict(resources.get("limits")).get(key, requested.get(key, 0))
+    try:
+        return max(int(str(raw)), 0)
+    except ValueError:
+        return 0
+
+
+def gpu_model(pod_spec: JSONDict) -> str:
+    """Normalized accelerator model from well-known node selector labels."""
+    selector = _labels(pod_spec.get("nodeSelector"))
+    for label in GPU_MODEL_LABELS:
+        value = selector.get(label, "").lower()
+        match = next((model for model in GPU_MODELS if model in value), None)
+        if match is not None:
+            return match
+    return GPU_UNKNOWN_MODEL
+
+
+def _gpu_requests(draft: NodeDraft, pod_spec: JSONDict) -> None:
+    gpus = sum(
+        _gpu_quantity(container, key)
+        for container in _containers(pod_spec)
+        for key in GPU_RESOURCE_KEYS
+    )
+    if gpus:
+        draft.metadata["gpu_per_pod"] = gpus
+        draft.metadata["gpu_model"] = gpu_model(pod_spec)
+
+
 def _replicas(doc: JSONDict) -> int:
     if doc["kind"] in {"Pod", "Job", "CronJob"}:
         return 1
@@ -271,6 +318,7 @@ def _handle_workload(state: ParseState, doc: JSONDict) -> None:
     pod_spec = _as_dict(template.get("spec"))
     _container_security(draft, pod_spec)
     _resource_requests(draft, pod_spec)
+    _gpu_requests(draft, pod_spec)
     draft.metadata["replicas"] = _replicas(doc)
     service_account = str(
         pod_spec.get("serviceAccountName")
@@ -367,6 +415,14 @@ def _handle_secret(state: ParseState, doc: JSONDict) -> None:
     draft.metadata["key_count"] = len(data) + len(string_data)
 
 
+def _handle_autoscaler(state: ParseState, doc: JSONDict) -> None:
+    """Record HPA / KEDA ``ScaledObject`` targets (no graph node of their own)."""
+    target = _as_dict(_as_dict(doc.get("spec")).get("scaleTargetRef"))
+    name = str(target.get("name") or "")
+    if name:
+        state.autoscaled.add((_namespace_of(doc), name))
+
+
 HANDLERS: dict[str, Callable[[ParseState, JSONDict], None]] = {
     "Ingress": _handle_ingress,
     "Service": _handle_service,
@@ -378,6 +434,7 @@ HANDLERS: dict[str, Callable[[ParseState, JSONDict], None]] = {
     "NetworkPolicy": _handle_network_policy,
     "Secret": _handle_secret,
     **{kind: _handle_workload for kind in WORKLOAD_KINDS},
+    **{kind: _handle_autoscaler for kind in AUTOSCALER_KINDS},
 }
 
 
@@ -524,6 +581,20 @@ def _apply_network_isolation(state: ParseState) -> None:
             draft.flag("missing_network_policy")
 
 
+def _apply_gpu_guards(state: ParseState) -> None:
+    """Fixed, high replica counts of GPU pods burn accelerators around the clock."""
+    for workload in state.workloads:
+        draft = state.builder.drafts[workload.node_id]
+        if "gpu_per_pod" not in draft.metadata:
+            continue
+        key = (workload.namespace, str(draft.metadata["name"]))
+        autoscaled = key in state.autoscaled
+        draft.metadata["autoscaled"] = autoscaled
+        replicas = int(draft.metadata["replicas"])
+        if replicas > GPU_FIXED_REPLICA_LIMIT and not autoscaled:
+            draft.flag("gpu_overprovisioned")
+
+
 def parse_kubernetes_documents(
     documents: list[JSONDict],
 ) -> tuple[list[GraphNode], list[GraphEdge]]:
@@ -541,6 +612,7 @@ def parse_kubernetes_documents(
     _link_bindings(state)
     _link_role_secrets(state)
     _apply_network_isolation(state)
+    _apply_gpu_guards(state)
     return state.builder.build()
 
 

@@ -1,0 +1,1168 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_apigatewayv2_api.rag",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_api",
+          "name": "rag",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "rag-query-api",
+            "protocol_type": "HTTP"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_apigatewayv2_route.query",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_route",
+          "name": "query",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "route_key": "POST /v1/query",
+            "authorization_type": "NONE",
+            "api_key_required": false
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_apigatewayv2_integration.query",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_integration",
+          "name": "query",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "integration_type": "AWS_PROXY",
+            "integration_method": "POST",
+            "payload_format_version": "2.0"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_lambda_function.rag_orchestrator",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "rag_orchestrator",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "function_name": "rag-orchestrator",
+            "runtime": "python3.12",
+            "handler": "app.handler",
+            "memory_size": 2048,
+            "timeout": 60,
+            "architectures": [
+              "x86_64"
+            ],
+            "environment": [
+              {
+                "variables": {
+                  "BEDROCK_MODEL_ID": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                  "KB_BUCKET": "acme-rag-knowledge-base",
+                  "VECTOR_INDEX": "rag-chunks",
+                  "VERTEX_PROJECT": "rag-prod"
+                }
+              }
+            ]
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role.rag_orchestrator",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "rag_orchestrator",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "rag-orchestrator",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+            "tags": {
+              "Workload": "rag",
+              "Environment": "production"
+            }
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_iam_role_policy.rag_inline",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "rag_inline",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "rag-inline",
+            "role": "rag-orchestrator",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"LegacyRagPrototype\",\"Effect\":\"Allow\",\"Action\":[\"bedrock:*\",\"s3:*\",\"es:*\"],\"Resource\":\"*\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_opensearch_domain.vectors",
+          "mode": "managed",
+          "type": "aws_opensearch_domain",
+          "name": "vectors",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "domain_name": "rag-vectors",
+            "engine_version": "OpenSearch_2.13",
+            "cluster_config": [
+              {
+                "instance_type": "r6g.xlarge.search",
+                "instance_count": 3,
+                "zone_awareness_enabled": true
+              }
+            ],
+            "ebs_options": [
+              {
+                "ebs_enabled": true,
+                "volume_size": 200,
+                "volume_type": "gp3"
+              }
+            ],
+            "encrypt_at_rest": [
+              {
+                "enabled": false
+              }
+            ],
+            "node_to_node_encryption": [
+              {
+                "enabled": false
+              }
+            ],
+            "advanced_options": {
+              "index.knn": "true"
+            },
+            "access_policies": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"es:ESHttp*\",\"Resource\":\"arn:aws:es:us-east-1:111122223333:domain/rag-vectors/*\"}]}"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_s3_bucket.knowledge_base",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "knowledge_base",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "acme-rag-knowledge-base",
+            "force_destroy": false
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_s3_bucket_public_access_block.knowledge_base",
+          "mode": "managed",
+          "type": "aws_s3_bucket_public_access_block",
+          "name": "knowledge_base",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "block_public_acls": true,
+            "block_public_policy": true,
+            "ignore_public_acls": true,
+            "restrict_public_buckets": true
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_service_account.vertex_rag",
+          "mode": "managed",
+          "type": "google_service_account",
+          "name": "vertex_rag",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "account_id": "vertex-rag",
+            "project": "rag-prod",
+            "display_name": "Vertex AI RAG runtime"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_service_account_iam_member.aws_federation",
+          "mode": "managed",
+          "type": "google_service_account_iam_member",
+          "name": "aws_federation",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "service_account_id": "projects/rag-prod/serviceAccounts/vertex-rag@rag-prod.iam.gserviceaccount.com",
+            "role": "roles/iam.workloadIdentityUser",
+            "member": "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/aws-pool/attribute.aws_account/111122223333"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_project_iam_member.vertex_admin",
+          "mode": "managed",
+          "type": "google_project_iam_member",
+          "name": "vertex_admin",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "project": "rag-prod",
+            "role": "roles/aiplatform.admin",
+            "member": "serviceAccount:vertex-rag@rag-prod.iam.gserviceaccount.com"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_project_iam_member.corpus_admin",
+          "mode": "managed",
+          "type": "google_project_iam_member",
+          "name": "corpus_admin",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "project": "rag-prod",
+            "role": "roles/storage.admin",
+            "member": "serviceAccount:vertex-rag@rag-prod.iam.gserviceaccount.com"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_storage_bucket.rag_corpus",
+          "mode": "managed",
+          "type": "google_storage_bucket",
+          "name": "rag_corpus",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "name": "acme-rag-corpus",
+            "location": "US",
+            "project": "rag-prod",
+            "uniform_bucket_level_access": false,
+            "force_destroy": true
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_vertex_ai_index.rag_embeddings",
+          "mode": "managed",
+          "type": "google_vertex_ai_index",
+          "name": "rag_embeddings",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "display_name": "rag-embeddings",
+            "region": "us-central1",
+            "project": "rag-prod",
+            "index_update_method": "STREAM_UPDATE",
+            "metadata": [
+              {
+                "contents_delta_uri": "gs://acme-rag-corpus/embeddings",
+                "config": [
+                  {
+                    "dimensions": 768,
+                    "distance_measure_type": "DOT_PRODUCT_DISTANCE"
+                  }
+                ]
+              }
+            ]
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_vertex_ai_index_endpoint.rag",
+          "mode": "managed",
+          "type": "google_vertex_ai_index_endpoint",
+          "name": "rag",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "display_name": "rag-endpoint",
+            "region": "us-central1",
+            "project": "rag-prod",
+            "public_endpoint_enabled": true
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "google_vertex_ai_index_endpoint_deployed_index.rag",
+          "mode": "managed",
+          "type": "google_vertex_ai_index_endpoint_deployed_index",
+          "name": "rag",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "values": {
+            "deployed_index_id": "rag_v1",
+            "display_name": "rag-v1"
+          },
+          "sensitive_values": {}
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_apigatewayv2_api.rag",
+      "mode": "managed",
+      "type": "aws_apigatewayv2_api",
+      "name": "rag",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "rag-query-api",
+          "protocol_type": "HTTP"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_apigatewayv2_route.query",
+      "mode": "managed",
+      "type": "aws_apigatewayv2_route",
+      "name": "query",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "route_key": "POST /v1/query",
+          "authorization_type": "NONE",
+          "api_key_required": false
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_apigatewayv2_integration.query",
+      "mode": "managed",
+      "type": "aws_apigatewayv2_integration",
+      "name": "query",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "integration_type": "AWS_PROXY",
+          "integration_method": "POST",
+          "payload_format_version": "2.0"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_lambda_function.rag_orchestrator",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "rag_orchestrator",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "function_name": "rag-orchestrator",
+          "runtime": "python3.12",
+          "handler": "app.handler",
+          "memory_size": 2048,
+          "timeout": 60,
+          "architectures": [
+            "x86_64"
+          ],
+          "environment": [
+            {
+              "variables": {
+                "BEDROCK_MODEL_ID": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                "KB_BUCKET": "acme-rag-knowledge-base",
+                "VECTOR_INDEX": "rag-chunks",
+                "VERTEX_PROJECT": "rag-prod"
+              }
+            }
+          ]
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.rag_orchestrator",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "rag_orchestrator",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "rag-orchestrator",
+          "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "tags": {
+            "Workload": "rag",
+            "Environment": "production"
+          }
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.rag_inline",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "rag_inline",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "rag-inline",
+          "role": "rag-orchestrator",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"LegacyRagPrototype\",\"Effect\":\"Allow\",\"Action\":[\"bedrock:*\",\"s3:*\",\"es:*\"],\"Resource\":\"*\"}]}"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_opensearch_domain.vectors",
+      "mode": "managed",
+      "type": "aws_opensearch_domain",
+      "name": "vectors",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "domain_name": "rag-vectors",
+          "engine_version": "OpenSearch_2.13",
+          "cluster_config": [
+            {
+              "instance_type": "r6g.xlarge.search",
+              "instance_count": 3,
+              "zone_awareness_enabled": true
+            }
+          ],
+          "ebs_options": [
+            {
+              "ebs_enabled": true,
+              "volume_size": 200,
+              "volume_type": "gp3"
+            }
+          ],
+          "encrypt_at_rest": [
+            {
+              "enabled": false
+            }
+          ],
+          "node_to_node_encryption": [
+            {
+              "enabled": false
+            }
+          ],
+          "advanced_options": {
+            "index.knn": "true"
+          },
+          "access_policies": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"es:ESHttp*\",\"Resource\":\"arn:aws:es:us-east-1:111122223333:domain/rag-vectors/*\"}]}"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket.knowledge_base",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "knowledge_base",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "bucket": "acme-rag-knowledge-base",
+          "force_destroy": false
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket_public_access_block.knowledge_base",
+      "mode": "managed",
+      "type": "aws_s3_bucket_public_access_block",
+      "name": "knowledge_base",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "block_public_acls": true,
+          "block_public_policy": true,
+          "ignore_public_acls": true,
+          "restrict_public_buckets": true
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_service_account.vertex_rag",
+      "mode": "managed",
+      "type": "google_service_account",
+      "name": "vertex_rag",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "account_id": "vertex-rag",
+          "project": "rag-prod",
+          "display_name": "Vertex AI RAG runtime"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_service_account_iam_member.aws_federation",
+      "mode": "managed",
+      "type": "google_service_account_iam_member",
+      "name": "aws_federation",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "service_account_id": "projects/rag-prod/serviceAccounts/vertex-rag@rag-prod.iam.gserviceaccount.com",
+          "role": "roles/iam.workloadIdentityUser",
+          "member": "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/aws-pool/attribute.aws_account/111122223333"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_project_iam_member.vertex_admin",
+      "mode": "managed",
+      "type": "google_project_iam_member",
+      "name": "vertex_admin",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "project": "rag-prod",
+          "role": "roles/aiplatform.admin",
+          "member": "serviceAccount:vertex-rag@rag-prod.iam.gserviceaccount.com"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_project_iam_member.corpus_admin",
+      "mode": "managed",
+      "type": "google_project_iam_member",
+      "name": "corpus_admin",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "project": "rag-prod",
+          "role": "roles/storage.admin",
+          "member": "serviceAccount:vertex-rag@rag-prod.iam.gserviceaccount.com"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_storage_bucket.rag_corpus",
+      "mode": "managed",
+      "type": "google_storage_bucket",
+      "name": "rag_corpus",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "acme-rag-corpus",
+          "location": "US",
+          "project": "rag-prod",
+          "uniform_bucket_level_access": false,
+          "force_destroy": true
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_vertex_ai_index.rag_embeddings",
+      "mode": "managed",
+      "type": "google_vertex_ai_index",
+      "name": "rag_embeddings",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "display_name": "rag-embeddings",
+          "region": "us-central1",
+          "project": "rag-prod",
+          "index_update_method": "STREAM_UPDATE",
+          "metadata": [
+            {
+              "contents_delta_uri": "gs://acme-rag-corpus/embeddings",
+              "config": [
+                {
+                  "dimensions": 768,
+                  "distance_measure_type": "DOT_PRODUCT_DISTANCE"
+                }
+              ]
+            }
+          ]
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_vertex_ai_index_endpoint.rag",
+      "mode": "managed",
+      "type": "google_vertex_ai_index_endpoint",
+      "name": "rag",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "display_name": "rag-endpoint",
+          "region": "us-central1",
+          "project": "rag-prod",
+          "public_endpoint_enabled": true
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    },
+    {
+      "address": "google_vertex_ai_index_endpoint_deployed_index.rag",
+      "mode": "managed",
+      "type": "google_vertex_ai_index_endpoint_deployed_index",
+      "name": "rag",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "deployed_index_id": "rag_v1",
+          "display_name": "rag-v1"
+        },
+        "after_unknown": {
+          "id": true,
+          "arn": true
+        }
+      }
+    }
+  ],
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws"
+      },
+      "google": {
+        "name": "google",
+        "full_name": "registry.terraform.io/hashicorp/google"
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_apigatewayv2_api.rag",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_api",
+          "name": "rag",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "rag-query-api"
+            },
+            "protocol_type": {
+              "constant_value": "HTTP"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_apigatewayv2_route.query",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_route",
+          "name": "query",
+          "provider_config_key": "aws",
+          "expressions": {
+            "api_id": {
+              "references": [
+                "aws_apigatewayv2_api.rag.id",
+                "aws_apigatewayv2_api.rag"
+              ]
+            },
+            "target": {
+              "references": [
+                "aws_apigatewayv2_integration.query.id",
+                "aws_apigatewayv2_integration.query"
+              ]
+            },
+            "route_key": {
+              "constant_value": "POST /v1/query"
+            },
+            "authorization_type": {
+              "constant_value": "NONE"
+            },
+            "api_key_required": {
+              "constant_value": false
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_apigatewayv2_integration.query",
+          "mode": "managed",
+          "type": "aws_apigatewayv2_integration",
+          "name": "query",
+          "provider_config_key": "aws",
+          "expressions": {
+            "api_id": {
+              "references": [
+                "aws_apigatewayv2_api.rag.id",
+                "aws_apigatewayv2_api.rag"
+              ]
+            },
+            "integration_uri": {
+              "references": [
+                "aws_lambda_function.rag_orchestrator.invoke_arn",
+                "aws_lambda_function.rag_orchestrator"
+              ]
+            },
+            "integration_type": {
+              "constant_value": "AWS_PROXY"
+            },
+            "integration_method": {
+              "constant_value": "POST"
+            },
+            "payload_format_version": {
+              "constant_value": "2.0"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_lambda_function.rag_orchestrator",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "rag_orchestrator",
+          "provider_config_key": "aws",
+          "expressions": {
+            "role": {
+              "references": [
+                "aws_iam_role.rag_orchestrator.arn",
+                "aws_iam_role.rag_orchestrator"
+              ]
+            },
+            "environment": {
+              "references": [
+                "aws_opensearch_domain.vectors.endpoint",
+                "aws_opensearch_domain.vectors"
+              ]
+            },
+            "description": {
+              "references": [
+                "aws_s3_bucket.knowledge_base.id",
+                "aws_s3_bucket.knowledge_base"
+              ]
+            },
+            "function_name": {
+              "constant_value": "rag-orchestrator"
+            },
+            "runtime": {
+              "constant_value": "python3.12"
+            },
+            "handler": {
+              "constant_value": "app.handler"
+            },
+            "memory_size": {
+              "constant_value": 2048
+            },
+            "timeout": {
+              "constant_value": 60
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.rag_orchestrator",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "rag_orchestrator",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "rag-orchestrator"
+            },
+            "assume_role_policy": {
+              "constant_value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.rag_inline",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "rag_inline",
+          "provider_config_key": "aws",
+          "expressions": {
+            "role": {
+              "references": [
+                "aws_iam_role.rag_orchestrator.id",
+                "aws_iam_role.rag_orchestrator"
+              ]
+            },
+            "name": {
+              "constant_value": "rag-inline"
+            },
+            "policy": {
+              "constant_value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"LegacyRagPrototype\",\"Effect\":\"Allow\",\"Action\":[\"bedrock:*\",\"s3:*\",\"es:*\"],\"Resource\":\"*\"}]}"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_opensearch_domain.vectors",
+          "mode": "managed",
+          "type": "aws_opensearch_domain",
+          "name": "vectors",
+          "provider_config_key": "aws",
+          "expressions": {
+            "domain_name": {
+              "constant_value": "rag-vectors"
+            },
+            "engine_version": {
+              "constant_value": "OpenSearch_2.13"
+            },
+            "access_policies": {
+              "constant_value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"es:ESHttp*\",\"Resource\":\"arn:aws:es:us-east-1:111122223333:domain/rag-vectors/*\"}]}"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket.knowledge_base",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "knowledge_base",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {
+              "constant_value": "acme-rag-knowledge-base"
+            },
+            "force_destroy": {
+              "constant_value": false
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket_public_access_block.knowledge_base",
+          "mode": "managed",
+          "type": "aws_s3_bucket_public_access_block",
+          "name": "knowledge_base",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {
+              "references": [
+                "aws_s3_bucket.knowledge_base.id",
+                "aws_s3_bucket.knowledge_base"
+              ]
+            },
+            "block_public_acls": {
+              "constant_value": true
+            },
+            "block_public_policy": {
+              "constant_value": true
+            },
+            "ignore_public_acls": {
+              "constant_value": true
+            },
+            "restrict_public_buckets": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_service_account.vertex_rag",
+          "mode": "managed",
+          "type": "google_service_account",
+          "name": "vertex_rag",
+          "provider_config_key": "google",
+          "expressions": {
+            "account_id": {
+              "constant_value": "vertex-rag"
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "display_name": {
+              "constant_value": "Vertex AI RAG runtime"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_service_account_iam_member.aws_federation",
+          "mode": "managed",
+          "type": "google_service_account_iam_member",
+          "name": "aws_federation",
+          "provider_config_key": "google",
+          "expressions": {
+            "service_account_id": {
+              "references": [
+                "google_service_account.vertex_rag.name",
+                "google_service_account.vertex_rag"
+              ]
+            },
+            "role": {
+              "constant_value": "roles/iam.workloadIdentityUser"
+            },
+            "member": {
+              "constant_value": "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/aws-pool/attribute.aws_account/111122223333"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_project_iam_member.vertex_admin",
+          "mode": "managed",
+          "type": "google_project_iam_member",
+          "name": "vertex_admin",
+          "provider_config_key": "google",
+          "expressions": {
+            "member": {
+              "references": [
+                "google_service_account.vertex_rag.email",
+                "google_service_account.vertex_rag"
+              ]
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "role": {
+              "constant_value": "roles/aiplatform.admin"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_project_iam_member.corpus_admin",
+          "mode": "managed",
+          "type": "google_project_iam_member",
+          "name": "corpus_admin",
+          "provider_config_key": "google",
+          "expressions": {
+            "member": {
+              "references": [
+                "google_service_account.vertex_rag.email",
+                "google_service_account.vertex_rag"
+              ]
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "role": {
+              "constant_value": "roles/storage.admin"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_storage_bucket.rag_corpus",
+          "mode": "managed",
+          "type": "google_storage_bucket",
+          "name": "rag_corpus",
+          "provider_config_key": "google",
+          "expressions": {
+            "name": {
+              "constant_value": "acme-rag-corpus"
+            },
+            "location": {
+              "constant_value": "US"
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "uniform_bucket_level_access": {
+              "constant_value": false
+            },
+            "force_destroy": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_vertex_ai_index.rag_embeddings",
+          "mode": "managed",
+          "type": "google_vertex_ai_index",
+          "name": "rag_embeddings",
+          "provider_config_key": "google",
+          "expressions": {
+            "metadata": {
+              "references": [
+                "google_storage_bucket.rag_corpus.name",
+                "google_storage_bucket.rag_corpus"
+              ]
+            },
+            "display_name": {
+              "constant_value": "rag-embeddings"
+            },
+            "region": {
+              "constant_value": "us-central1"
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "index_update_method": {
+              "constant_value": "STREAM_UPDATE"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_vertex_ai_index_endpoint.rag",
+          "mode": "managed",
+          "type": "google_vertex_ai_index_endpoint",
+          "name": "rag",
+          "provider_config_key": "google",
+          "expressions": {
+            "display_name": {
+              "constant_value": "rag-endpoint"
+            },
+            "region": {
+              "constant_value": "us-central1"
+            },
+            "project": {
+              "constant_value": "rag-prod"
+            },
+            "public_endpoint_enabled": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "google_vertex_ai_index_endpoint_deployed_index.rag",
+          "mode": "managed",
+          "type": "google_vertex_ai_index_endpoint_deployed_index",
+          "name": "rag",
+          "provider_config_key": "google",
+          "expressions": {
+            "index_endpoint": {
+              "references": [
+                "google_vertex_ai_index_endpoint.rag.id",
+                "google_vertex_ai_index_endpoint.rag"
+              ]
+            },
+            "index": {
+              "references": [
+                "google_vertex_ai_index.rag_embeddings.id",
+                "google_vertex_ai_index.rag_embeddings"
+              ]
+            },
+            "deployed_index_id": {
+              "constant_value": "rag_v1"
+            },
+            "display_name": {
+              "constant_value": "rag-v1"
+            }
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "timestamp": "2026-12-14T07:00:00Z",
+  "errored": false
+}

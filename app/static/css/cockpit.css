@@ -100,11 +100,25 @@
 
 .scenario-switcher {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--space-2);
   min-width: 0;
+  padding-bottom: 2px;
   overflow-x: auto;
-  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Safe centering: centered while the pills fit, start-aligned (and fully
+   scrollable, never clipped) once the catalog outgrows the bar. */
+.scenario-switcher > :first-child {
+  margin-inline-start: auto;
+}
+
+.scenario-switcher > :last-child {
+  margin-inline-end: auto;
 }
 
 .switcher-skeleton {
@@ -115,9 +129,11 @@
 
 .scenario-pill {
   display: grid;
+  flex: 1 1 0;
   gap: 1px;
-  min-width: 0;
-  max-width: 260px;
+  min-width: 148px;
+  max-width: 220px;
+  scroll-snap-align: start;
   padding: 0.45rem 0.85rem;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
@@ -149,6 +165,9 @@
 }
 
 .scenario-pill-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-variant-numeric: tabular-nums;

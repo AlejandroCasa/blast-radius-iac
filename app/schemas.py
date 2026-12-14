@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Provider = Literal["aws", "kubernetes", "generic"]
+Provider = Literal["aws", "gcp", "azure", "kubernetes", "generic"]
 Category = Literal[
     "ingress",
     "compute",

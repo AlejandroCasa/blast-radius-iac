@@ -297,6 +297,25 @@ def test_graph_module_supports_pr_diff_highlights() -> None:
     assert "highlight({ path = null, blast = null" in source
 
 
+def test_scenario_switcher_fits_six_pills_without_clipping() -> None:
+    cockpit = client.get("/static/css/cockpit.css").text
+    switcher = cockpit.split(".scenario-switcher {", 1)[1].split("}", 1)[0]
+    assert "justify-content: flex-start;" in switcher
+    assert "overflow-x: auto;" in switcher
+    assert "scrollbar-width: none" not in switcher
+    assert (
+        ".scenario-switcher > :first-child {\n  margin-inline-start: auto;" in cockpit
+    )
+    assert ".scenario-switcher > :last-child {\n  margin-inline-end: auto;" in cockpit
+    pill = cockpit.split(".scenario-pill {", 1)[1].split("}", 1)[0]
+    assert "flex: 1 1 0;" in pill
+    assert "min-width: 148px;" in pill
+    meta = cockpit.split(".scenario-pill-meta {", 1)[1].split("}", 1)[0]
+    assert "text-overflow: ellipsis;" in meta
+    response = client.get("/api/v1/scenarios")
+    assert len(response.json()) == 6
+
+
 def test_css_defines_green_diff_tokens_and_scoped_graph_rules() -> None:
     tokens = client.get("/static/css/tokens.css").text
     assert "--signal-green: #22c55e;" in tokens

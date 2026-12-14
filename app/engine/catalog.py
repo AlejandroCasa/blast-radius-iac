@@ -40,6 +40,7 @@ REMEDIATIONS_FILE = "remediations.yaml"
 
 RDS_FALLBACK_CLASS = "db.t3.medium"
 EC2_FALLBACK_TYPE = "t3.medium"
+OPENSEARCH_FALLBACK_TYPE = "r6g.large.search"
 RIGHTSIZE_FLOOR = "large"
 
 SEMVER_PATTERN = r"^\d+\.\d+\.\d+$"
@@ -138,6 +139,10 @@ class Rates(_Frozen):
     savings_plan_rate: float = Field(ge=0.0, lt=1.0)
     graviton_lambda_rate: float = Field(ge=0.0, lt=1.0)
     s3_tiering_rate: float = Field(ge=0.0, lt=1.0)
+    k8s_gpu_month: PositiveFloat
+    gpu_autoscale_rate: float = Field(ge=0.0, lt=1.0)
+    opensearch_gb_month: PositiveFloat
+    gcs_gb_month: PositiveFloat
 
 
 class PricingCatalog(_Frozen):
@@ -149,6 +154,8 @@ class PricingCatalog(_Frozen):
     rates: Rates
     rds_hourly: dict[str, PositiveFloat] = Field(min_length=1)
     ec2_hourly: dict[str, PositiveFloat] = Field(min_length=1)
+    gpu_hourly: dict[str, PositiveFloat] = Field(min_length=1)
+    opensearch_hourly: dict[str, PositiveFloat] = Field(min_length=1)
     size_ladder: tuple[str, ...] = Field(min_length=1)
     rds_rightsize_from: str
 
@@ -156,6 +163,8 @@ class PricingCatalog(_Frozen):
     def _consistent(self) -> Self:
         _require_keys("rds_hourly", self.rds_hourly, [RDS_FALLBACK_CLASS])
         _require_keys("ec2_hourly", self.ec2_hourly, [EC2_FALLBACK_TYPE])
+        opensearch = self.opensearch_hourly
+        _require_keys("opensearch_hourly", opensearch, [OPENSEARCH_FALLBACK_TYPE])
         if len(set(self.size_ladder)) != len(self.size_ladder):
             raise ValueError("size_ladder entries must be unique")
         _require_keys("size_ladder", self.size_ladder, [RIGHTSIZE_FLOOR])
@@ -299,6 +308,8 @@ def _pricing_info(catalog: PricingCatalog) -> CatalogInfo:
             "rates": Rates.model_fields,
             "rds_hourly": catalog.rds_hourly,
             "ec2_hourly": catalog.ec2_hourly,
+            "gpu_hourly": catalog.gpu_hourly,
+            "opensearch_hourly": catalog.opensearch_hourly,
             "size_ladder": catalog.size_ladder,
         }
     )

@@ -30,6 +30,34 @@ rates:
   savings_plan_rate: 0.28
   graviton_lambda_rate: 0.20
   s3_tiering_rate: 0.30
+  # Fallback per-GPU month when the accelerator model cannot be inferred
+  # (priced as one A100 40GB slice of a p4d.24xlarge: 4.096/h x 730 h).
+  k8s_gpu_month: 2990.08
+  # Share of fixed-replica GPU spend recoverable by queue-depth autoscaling
+  # (inference traffic is diurnal; idle accelerators still bill per hour).
+  gpu_autoscale_rate: 0.60
+  opensearch_gb_month: 0.135
+  gcs_gb_month: 0.020
+
+# Per-GPU on-demand hourly price, keyed by normalized accelerator model.
+# Derived from the per-accelerator share of the matching AWS instance family.
+gpu_hourly:
+  h100: 12.29   # p5.48xlarge / 8
+  a100: 4.096   # p4d.24xlarge / 8
+  l40s: 1.861   # g6e.xlarge
+  a10g: 1.006   # g5.xlarge
+  l4: 0.805     # g6.xlarge
+  t4: 0.526     # g4dn.xlarge
+
+# Amazon OpenSearch Service data-node hourly prices (vector / k-NN domains).
+# Unknown types fall back to r6g.large.search.
+opensearch_hourly:
+  t3.small.search: 0.036
+  t3.medium.search: 0.073
+  m6g.large.search: 0.128
+  r6g.large.search: 0.167
+  r6g.xlarge.search: 0.335
+  r6g.2xlarge.search: 0.669
 
 # Unknown classes fall back to db.t3.medium / t3.medium.
 rds_hourly:

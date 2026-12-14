@@ -35,6 +35,9 @@ REGO_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "rego"
 LAMBDA_PLAN = ENGINE_FIXTURES / "public_s3_overprivileged_lambda.tfplan.json"
 RDS_PLAN = ENGINE_FIXTURES / "multi_az_rds_nat_cost_spike.tfplan.json"
 K8S_MANIFESTS = ENGINE_FIXTURES / "exposed_k8s_pod_cluster_admin.yaml"
+RAG_PLAN = ENGINE_FIXTURES / "rag_vectordb_bedrock_vertex.tfplan.json"
+OIDC_PLAN = ENGINE_FIXTURES / "unencrypted_tfstate_wildcard_oidc.tfplan.json"
+GPU_MANIFESTS = ENGINE_FIXTURES / "k8s_gpu_inference_finops_spike.yaml"
 HARDENED_PLAN = REGO_FIXTURES / "hardened.tfplan.json"
 HARDENED_K8S = REGO_FIXTURES / "hardened_k8s.yaml"
 LAMBDA_ID = "public-s3-overprivileged-lambda"
@@ -193,7 +196,7 @@ def test_conftest_verify_runs_rego_unit_tests(tmp_path: Path) -> None:
         shutil.copy(test_file, tmp_path / test_file.name)
     proc = _run(CONFTEST, "verify", "--no-color", "--policy", str(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "9 tests, 9 passed" in proc.stdout
+    assert "17 tests, 17 passed" in proc.stdout
 
 
 @needs_conftest
@@ -241,6 +244,55 @@ def test_exposed_k8s_manifests_are_denied(bundle_dir: Path) -> None:
 
 
 @needs_conftest
+def test_rag_plan_is_denied_across_aws_and_gcp(bundle_dir: Path) -> None:
+    results = _evaluate(bundle_dir, RAG_PLAN, "blastradius.terraform")
+    failures = _messages(results, "failures")
+    assert {
+        "aws_apigatewayv2_route.query: API Gateway route must require an authorizer",
+        "aws_iam_role_policy.rag_inline: IAM policy grants wildcard AI model access",
+        "aws_opensearch_domain.vectors: vector store endpoint is not VPC-isolated",
+        "aws_opensearch_domain.vectors: vector store must encrypt data at rest",
+        "google_project_iam_member.corpus_admin: "
+        "project-wide roles/storage.admin binding",
+        "google_project_iam_member.vertex_admin: project-wide Vertex AI admin role",
+        "google_service_account_iam_member.aws_federation: "
+        "workload identity trusts a whole pool or account",
+        "google_storage_bucket.rag_corpus: "
+        "GCS bucket lacks a customer-managed encryption key",
+        "google_vertex_ai_index_endpoint.rag: Vertex AI vector endpoint is public",
+    } <= set(failures)
+
+
+@needs_conftest
+def test_oidc_plan_is_denied_but_protected_state_passes(bundle_dir: Path) -> None:
+    results = _evaluate(bundle_dir, OIDC_PLAN, "blastradius.terraform")
+    failures = _messages(results, "failures")
+    assert failures == [
+        "aws_iam_role.github_deploy: "
+        "GitHub OIDC trust accepts wildcard subject repo:acme-corp/*",
+        "aws_iam_role_policy.github_deploy: IAM policy enables privilege escalation",
+        "aws_iam_role_policy.github_deploy: IAM policy grants wildcard actions",
+        'aws_iam_role_policy.github_deploy: IAM policy targets Resource "*"',
+        "aws_s3_bucket.tfstate: Terraform state bucket lacks SSE-KMS encryption",
+        "aws_s3_bucket.tfstate: Terraform state bucket must enable versioning",
+    ]
+    assert not any("tfstate_staging" in message for message in failures)
+
+
+@needs_conftest
+def test_gpu_manifests_are_denied_and_warned(bundle_dir: Path) -> None:
+    results = _evaluate(bundle_dir, GPU_MANIFESTS, "blastradius.kubernetes")
+    assert _messages(results, "warnings") == [
+        "Deployment/llm-inference: 6 fixed GPU replicas; "
+        "add an HPA or KEDA ScaledObject"
+    ]
+    failures = _messages(results, "failures")
+    assert "Deployment/llm-inference: privileged container vllm" in failures
+    assert "ClusterRole/secret-reader: unscoped secrets access" in failures
+    assert not any("embeddings-worker" in message for message in failures)
+
+
+@needs_conftest
 @pytest.mark.parametrize(
     ("path", "package", "combine"),
     [
@@ -260,12 +312,19 @@ def test_hardened_inputs_pass(
 
 
 @needs_conftest
-@pytest.mark.parametrize("scenario_id", [LAMBDA_ID, RDS_ID])
+@pytest.mark.parametrize(
+    ("scenario_id", "plan"),
+    [
+        (LAMBDA_ID, LAMBDA_PLAN),
+        (RDS_ID, RDS_PLAN),
+        ("rag-vectordb-bedrock-vertex", RAG_PLAN),
+        ("unencrypted-tfstate-wildcard-oidc", OIDC_PLAN),
+    ],
+)
 def test_scenario_scoped_bundle_still_denies_its_own_plan(
-    tmp_path: Path, scenario_id: str
+    tmp_path: Path, scenario_id: str, plan: Path
 ) -> None:
     write_bundle(export_for_analysis(analyze_scenario(scenario_id)), tmp_path)
-    plan = LAMBDA_PLAN if scenario_id == LAMBDA_ID else RDS_PLAN
     results = _evaluate(tmp_path, plan, "blastradius.terraform")
     assert _messages(results, "failures")
 

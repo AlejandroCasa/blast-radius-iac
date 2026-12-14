@@ -1,0 +1,232 @@
+# Built-in scenario: Kubernetes GPU node pool FinOps spike + exposed inference pod.
+#
+# A public Ingress and LoadBalancer front a privileged vLLM Deployment pinned
+# to 6 fixed replicas x 4 NVIDIA A100 GPUs (24 accelerators billed 24/7) with
+# no NetworkPolicy. Its ServiceAccount token is auto-mounted and bound to a
+# cluster-wide secret-reader ClusterRole, and a NodePort exposes the GPU
+# metrics exporter. The embeddings worker shows the hardened counterpart:
+# L4 GPUs, HPA-driven replicas, NetworkPolicy isolation, and no API token.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: llm-gateway
+  namespace: ml-serving
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: llm.acme.ai
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: llm-inference
+                port:
+                  number: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-inference
+  namespace: ml-serving
+spec:
+  type: LoadBalancer
+  selector:
+    app: llm-inference
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-metrics
+  namespace: ml-serving
+spec:
+  type: NodePort
+  selector:
+    app: llm-inference
+  ports:
+    - name: dcgm-metrics
+      port: 9400
+      targetPort: 9400
+      nodePort: 30940
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-inference
+  namespace: ml-serving
+spec:
+  replicas: 6
+  selector:
+    matchLabels:
+      app: llm-inference
+  template:
+    metadata:
+      labels:
+        app: llm-inference
+    spec:
+      serviceAccountName: inference-sa
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-A100-SXM4-80GB
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.6.3
+          args: ["--model", "meta-llama/Llama-3.1-70B-Instruct", "--tensor-parallel-size", "4"]
+          securityContext:
+            privileged: true
+          resources:
+            requests:
+              cpu: "8"
+              memory: 64Gi
+            limits:
+              nvidia.com/gpu: 4
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-model-registry-token
+                  key: token
+          volumeMounts:
+            - name: model-cache
+              mountPath: /root/.cache/huggingface
+      volumes:
+        - name: model-cache
+          secret:
+            secretName: model-cache-credentials
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embeddings-worker
+  namespace: ml-serving
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: embeddings-worker
+  template:
+    metadata:
+      labels:
+        app: embeddings-worker
+    spec:
+      serviceAccountName: embeddings-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-l4
+      containers:
+        - name: embedder
+          image: ghcr.io/huggingface/text-embeddings-inference:1.5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: 8Gi
+            limits:
+              nvidia.com/gpu: 1
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: embeddings-worker
+  namespace: ml-serving
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: embeddings-worker
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: embeddings-worker-isolation
+  namespace: ml-serving
+spec:
+  podSelector:
+    matchLabels:
+      app: embeddings-worker
+  policyTypes: ["Ingress"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inference-sa
+  namespace: ml-serving
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: embeddings-sa
+  namespace: ml-serving
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: secret-reader
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: inference-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: inference-sa
+    namespace: ml-serving
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: secret-reader
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hf-model-registry-token
+  namespace: ml-serving
+type: Opaque
+stringData:
+  token: hf_placeholder_not_a_real_token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: model-cache-credentials
+  namespace: ml-serving
+type: Opaque
+stringData:
+  access_key: placeholder
+  secret_key: placeholder
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stripe-api-key
+  namespace: payments
+type: Opaque
+stringData:
+  api_key: placeholder

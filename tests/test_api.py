@@ -47,8 +47,28 @@ def test_list_scenarios() -> None:
     response = client.get("/api/v1/scenarios")
     assert response.status_code == 200
     payload = response.json()
-    assert len(payload) == 3
+    assert len(payload) == 6
     assert {"id", "blast_radius_score", "monthly_cost_usd"} <= set(payload[0])
+    formats = {item["id"]: item["source_format"] for item in payload}
+    assert formats["rag-vectordb-bedrock-vertex"] == "terraform_json"
+    assert formats["k8s-gpu-inference-finops-spike"] == "kubernetes_yaml"
+
+
+@pytest.mark.parametrize(
+    "scenario_id",
+    [
+        "rag-vectordb-bedrock-vertex",
+        "unencrypted-tfstate-wildcard-oidc",
+        "k8s-gpu-inference-finops-spike",
+    ],
+)
+def test_new_scenarios_are_served(scenario_id: str) -> None:
+    response = client.get(f"/api/v1/scenarios/{scenario_id}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scenario_name"] == scenario_id
+    assert body["attack_paths"]
+    assert body["finops"]["total_monthly_cost_usd"] > 0
 
 
 def test_get_scenario_and_404() -> None:

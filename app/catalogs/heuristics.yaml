@@ -43,6 +43,19 @@ flag_weights:
   public_service: 10
   public_ingress: 10
   public_instance: 10
+  # AI-Infra & multi-cloud
+  wildcard_oidc_trust: 35
+  public_vector_db: 30
+  wildcard_workload_identity: 25
+  broad_ai_model_access: 20
+  gcp_broad_project_role: 20
+  unauthenticated_api_route: 20
+  unencrypted_state_bucket: 20
+  unencrypted_vector_db: 10
+  unversioned_state_bucket: 10
+  storage_without_cmk: 10
+  # FinOps-only signal: surfaced for remediation, barely moves security risk.
+  gpu_overprovisioned: 5
 
 # Crown-jewel targets that terminate attack paths.
 sensitive_categories:

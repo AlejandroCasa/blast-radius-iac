@@ -129,7 +129,9 @@ def test_graph_constants_match_original_values() -> None:
     assert graph.EXPOSURE_RISK == {"public": 25, "internal": 5, "restricted": 0}
     assert graph.FLAG_WEIGHTS["cluster_admin"] == 35
     assert graph.FLAG_WEIGHTS["open_database_port"] == 35
-    assert len(graph.FLAG_WEIGHTS) == 20
+    assert len(graph.FLAG_WEIGHTS) == 31
+    assert graph.FLAG_WEIGHTS["wildcard_oidc_trust"] == 35
+    assert graph.FLAG_WEIGHTS["gpu_overprovisioned"] == 5
     assert graph.DEFAULT_FLAG_WEIGHT == 5
     assert sorted(graph.SENSITIVE_CATEGORIES) == [
         "database",
@@ -163,7 +165,16 @@ def test_finops_constants_match_original_values() -> None:
 
 def test_remediation_constants_resolve_named_templates() -> None:
     fixes = remediation.REMEDIATIONS
-    assert len(fixes) == 20
+    assert len(fixes) == 31
+    assert set(fixes) == set(graph.FLAG_WEIGHTS)
+    state_kms, state_versions = (
+        fixes["unencrypted_state_bucket"],
+        fixes["unversioned_state_bucket"],
+    )
+    assert state_kms.terraform == state_versions.terraform
+    assert state_kms.rego != state_versions.rego
+    assert "kind: HorizontalPodAutoscaler" in fixes["gpu_overprovisioned"].k8s
+    assert "$request.header" in fixes["unauthenticated_api_route"].terraform
     assert fixes["open_security_group"] == fixes["open_database_port"]
     assert 'authorization_type = "AWS_IAM"' in fixes["public_function_url"].terraform
     assert fixes["cluster_admin"].terraform == ""
@@ -248,6 +259,12 @@ PRICING_MUTATIONS: list[tuple[Mutation, str]] = [
     (lambda d: d.update(rds_rightsize_from="huge"), "unknown entry 'huge'"),
     (lambda d: d["rates"].pop("nat_hourly"), "rates.nat_hourly"),
     (lambda d: d["rates"].update(savings_plan_rate=1.5), "savings_plan_rate"),
+    (
+        lambda d: d["opensearch_hourly"].pop("r6g.large.search"),
+        "opensearch_hourly is missing",
+    ),
+    (lambda d: d.update(gpu_hourly={}), "gpu_hourly"),
+    (lambda d: d["rates"].update(gpu_autoscale_rate=1.0), "gpu_autoscale_rate"),
 ]
 
 
@@ -291,11 +308,13 @@ def test_rule_ids_for_flags_preserves_catalog_order_and_dedupes() -> None:
 def test_catalog_metadata_counts() -> None:
     metadata = {info.name: info for info in catalog_metadata().catalogs}
     assert set(metadata) == {"heuristics", "finops_pricing", "remediations"}
-    assert metadata["heuristics"].counts["flag_weights"] == 20
+    assert metadata["heuristics"].counts["flag_weights"] == 31
     assert metadata["finops_pricing"].counts["rds_hourly"] == 13
-    assert metadata["finops_pricing"].counts["rates"] == 23
+    assert metadata["finops_pricing"].counts["rates"] == 27
+    assert metadata["finops_pricing"].counts["gpu_hourly"] == 6
+    assert metadata["finops_pricing"].counts["opensearch_hourly"] == 6
     counts = metadata["remediations"].counts
-    assert counts["flags"] == 20
+    assert counts["flags"] == 31
     assert counts["rego_rules"] == (
         counts["rego_rules_terraform"] + counts["rego_rules_kubernetes"]
     )

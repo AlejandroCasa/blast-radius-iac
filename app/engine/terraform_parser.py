@@ -50,9 +50,25 @@ CATEGORY_BY_TYPE: dict[str, Category] = {
     "aws_secretsmanager_secret_version": "secret",  # nosec B105 - resource category
     "aws_ssm_parameter": "secret",
     "aws_kms_key": "secret",
+    "aws_apigatewayv2_route": "ingress",
+    "aws_apigatewayv2_integration": "ingress",
+    "aws_opensearch_domain": "database",
+    "aws_opensearchserverless_collection": "database",
     "google_service_account": "iam",
+    "google_service_account_iam_member": "iam",
+    "google_project_iam_member": "iam",
+    "google_storage_bucket": "storage",
+    "google_vertex_ai_index": "database",
+    "google_vertex_ai_index_endpoint": "database",
+    "google_vertex_ai_index_endpoint_deployed_index": "database",
     "azurerm_user_assigned_identity": "iam",
 }
+
+PROVIDER_PREFIXES: tuple[tuple[str, Provider], ...] = (
+    ("aws_", "aws"),
+    ("google_", "gcp"),
+    ("azurerm_", "azure"),
+)
 
 CATEGORY_BY_PREFIX: tuple[tuple[str, Category], ...] = (
     ("aws_iam_", "iam"),
@@ -81,6 +97,18 @@ TYPE_RULES: dict[tuple[str, str], RelationRule] = {
     ("aws_lb_target_group_attachment", "aws_instance"): ("routes_to", False),
     ("aws_s3_bucket_acl", "aws_s3_bucket"): ("exposes", False),
     ("aws_s3_bucket_policy", "aws_s3_bucket"): ("grants", False),
+    ("aws_apigatewayv2_route", "aws_apigatewayv2_integration"): ("routes_to", False),
+    ("aws_apigatewayv2_integration", "aws_lambda_function"): ("routes_to", False),
+    ("aws_iam_role", "aws_iam_openid_connect_provider"): ("assumes", True),
+    ("google_project_iam_member", "google_service_account"): ("grants", True),
+    (
+        "google_vertex_ai_index_endpoint_deployed_index",
+        "google_vertex_ai_index_endpoint",
+    ): ("routes_to", True),
+    (
+        "google_vertex_ai_index_endpoint_deployed_index",
+        "google_vertex_ai_index",
+    ): ("reads", False),
 }
 
 CATEGORY_RULES: dict[tuple[str, str], RelationRule] = {
@@ -113,12 +141,40 @@ SERVICE_TARGETS: dict[str, tuple[str, ...]] = {
     "rds-db": ("aws_db_instance", "aws_rds_cluster"),
     "dynamodb": ("aws_dynamodb_table",),
     "iam": ("aws_iam_role",),
+    "kms": ("aws_kms_key",),
+    "es": ("aws_opensearch_domain",),
+    "aoss": ("aws_opensearchserverless_collection",),
+    "storage": ("google_storage_bucket",),
+    "aiplatform": ("google_vertex_ai_index", "google_vertex_ai_index_endpoint"),
 }
 
 WRITE_VERB_PREFIXES: tuple[str, ...] = ("Put", "Delete", "Create", "Update", "Attach")
 WEB_IDENTITY_ACTION = "sts:AssumeRoleWithWebIdentity"
 SERVICE_ACCOUNT_SUBJECT_PREFIX = "system:serviceaccount:"
 GCP_SA_DOMAIN = ".iam.gserviceaccount.com"
+GITHUB_OIDC_HOST = "token.actions.githubusercontent.com"
+AI_WILDCARD_ACTIONS: frozenset[str] = frozenset({"bedrock:*", "sagemaker:*"})
+GCP_AI_ROLE_PREFIX = "roles/aiplatform."
+GCP_BROAD_ROLES: frozenset[str] = frozenset(
+    {
+        "roles/owner",
+        "roles/editor",
+        "roles/storage.admin",
+        "roles/storage.objectAdmin",
+        "roles/iam.serviceAccountTokenCreator",
+    }
+)
+GCP_WIF_ROLE = "roles/iam.workloadIdentityUser"
+WIF_ACCOUNT_ATTRIBUTE = "attribute.aws_account/"
+WIF_ROLE_ATTRIBUTE = "assumed-role/"
+STATE_BUCKET_PATTERN = re.compile(r"(tf|terraform)[-_.]?state", re.IGNORECASE)
+S3_CONTROL_TYPES: frozenset[str] = frozenset(
+    {
+        "aws_s3_bucket",
+        "aws_s3_bucket_server_side_encryption_configuration",
+        "aws_s3_bucket_versioning",
+    }
+)
 
 
 class TerraformPlanError(ValueError):
@@ -345,15 +401,22 @@ def category_for(resource_type: str) -> Category:
     return "network"
 
 
+def provider_for(resource_type: str) -> Provider:
+    """Cloud provider of a Terraform resource type (``generic`` when unknown)."""
+    for prefix, provider in PROVIDER_PREFIXES:
+        if resource_type.startswith(prefix):
+            return provider
+    return "generic"
+
+
 def _new_draft(resource: TfResource) -> NodeDraft:
     category = category_for(resource.type)
     exposure: Exposure = "restricted" if category in {"iam", "secret"} else "internal"
-    provider: Provider = "aws" if resource.type.startswith("aws_") else "generic"
     return NodeDraft(
         id=resource.address,
         label=resource.address,
         resource_type=resource.type,
-        provider=provider,
+        provider=provider_for(resource.type),
         category=category,
         exposure=exposure,
         metadata={
@@ -449,6 +512,8 @@ def _detect_bucket(draft: NodeDraft, values: JSONDict) -> None:
     draft.metadata["acl"] = acl
     if acl in PUBLIC_ACLS:
         draft.flag("public_bucket")
+    if STATE_BUCKET_PATTERN.search(_str(values, "bucket", "")):
+        draft.metadata["terraform_state"] = True
 
 
 def _detect_bucket_acl(draft: NodeDraft, values: JSONDict) -> None:
@@ -505,6 +570,8 @@ def _detect_policy(draft: NodeDraft, values: JSONDict) -> None:
         draft.flag("wildcard_iam_resource")
     if any(a in {"*", "iam:*", "iam:PassRole", "iam:CreateAccessKey"} for a in actions):
         draft.flag("iam_privilege_escalation")
+    if AI_WILDCARD_ACTIONS.intersection(actions):
+        draft.flag("broad_ai_model_access")
 
 
 def irsa_trust_subjects(raw: object) -> list[str]:
@@ -533,6 +600,130 @@ def _detect_role(draft: NodeDraft, values: JSONDict) -> None:
     subjects = irsa_trust_subjects(values.get("assume_role_policy"))
     if subjects:
         draft.metadata["irsa_subjects"] = ",".join(subjects)
+    github, github_subjects = github_oidc_subjects(values.get("assume_role_policy"))
+    if github:
+        _flag_github_trust(draft, github_subjects)
+
+
+def _is_github_trust(stmt: JSONDict) -> bool:
+    federated = _string_list(_as_dict(stmt.get("Principal")).get("Federated"))
+    web_identity = WEB_IDENTITY_ACTION in _string_list(stmt.get("Action"))
+    return web_identity and any(GITHUB_OIDC_HOST in item for item in federated)
+
+
+def github_oidc_subjects(raw: object) -> tuple[bool, list[str]]:
+    """Whether a trust policy federates GitHub Actions OIDC, and its ``sub`` values."""
+    statements = [s for s in _policy_statements(raw) if _is_github_trust(s)]
+    subjects = {
+        subject
+        for stmt in statements
+        for operator in _as_dict(stmt.get("Condition")).values()
+        for subject in _string_list(_as_dict(operator).get(f"{GITHUB_OIDC_HOST}:sub"))
+    }
+    return bool(statements), sorted(subjects)
+
+
+def _flag_github_trust(draft: NodeDraft, subjects: list[str]) -> None:
+    """Any GitHub workflow matching a wildcard ``sub`` can assume the role."""
+    draft.metadata["github_oidc_subjects"] = ",".join(subjects) or "<unrestricted>"
+    if not subjects or any("*" in subject for subject in subjects):
+        draft.exposure = "public"
+        draft.flag("wildcard_oidc_trust")
+
+
+def _detect_oidc_provider(draft: NodeDraft, values: JSONDict) -> None:
+    draft.metadata["oidc_url"] = _str(values, "url", "")
+
+
+def _first_block(values: JSONDict, key: str) -> JSONDict:
+    """First nested block (Terraform JSON encodes blocks as lists)."""
+    raw = values.get(key)
+    blocks = _as_list(raw)
+    return _as_dict(blocks[0]) if blocks else _as_dict(raw)
+
+
+def _detect_api_route(draft: NodeDraft, values: JSONDict) -> None:
+    auth = _str(values, "authorization_type", "NONE")
+    draft.metadata["authorization_type"] = auth
+    draft.metadata["route_key"] = _str(values, "route_key", "$default")
+    if auth == "NONE":
+        draft.exposure = "public"
+        draft.flag("unauthenticated_api_route")
+
+
+def _detect_opensearch(draft: NodeDraft, values: JSONDict) -> None:
+    cluster = _first_block(values, "cluster_config")
+    advanced = _as_dict(values.get("advanced_options"))
+    draft.metadata["instance_type"] = _str(cluster, "instance_type", "unknown")
+    draft.metadata["instance_count"] = _int(cluster, "instance_count", 1)
+    draft.metadata["volume_size"] = _int(
+        _first_block(values, "ebs_options"), "volume_size", 10
+    )
+    draft.metadata["vector_search"] = str(advanced.get("index.knn")).lower() == "true"
+    if not _first_block(values, "vpc_options"):
+        draft.exposure = "public"
+        draft.flag("public_vector_db")
+    if _first_block(values, "encrypt_at_rest").get("enabled") is not True:
+        draft.flag("unencrypted_vector_db")
+
+
+def _detect_vertex_endpoint(draft: NodeDraft, values: JSONDict) -> None:
+    public = values.get("public_endpoint_enabled") is True
+    draft.metadata["public_endpoint_enabled"] = public
+    if public:
+        draft.exposure = "public"
+        draft.flag("public_vector_db")
+
+
+def _detect_gcs_bucket(draft: NodeDraft, values: JSONDict) -> None:
+    uniform = values.get("uniform_bucket_level_access") is True
+    kms_key = _str(_first_block(values, "encryption"), "default_kms_key_name", "")
+    draft.metadata["uniform_bucket_level_access"] = uniform
+    draft.metadata["cmek"] = bool(kms_key)
+    if not kms_key:
+        draft.flag("storage_without_cmk")
+
+
+def gcp_role_action(role: str) -> str:
+    """Translate ``roles/<service>.<verb>`` into a ``<service>:<verb>`` action."""
+    service, _, verb = role.removeprefix("roles/").partition(".")
+    return f"{service}:{verb or '*'}"
+
+
+def _is_ai_admin_role(role: str) -> bool:
+    return role.startswith(GCP_AI_ROLE_PREFIX) and role.lower().endswith("admin")
+
+
+def _detect_gcp_project_member(draft: NodeDraft, values: JSONDict) -> None:
+    """Project-level bindings apply to every matching resource in the project."""
+    role = _str(values, "role", "")
+    draft.metadata["gcp_role"] = role
+    draft.metadata["gcp_member"] = _str(values, "member", "")
+    draft.metadata["actions"] = gcp_role_action(role)
+    draft.metadata["policy_resources"] = "*"
+    if role in GCP_BROAD_ROLES:
+        draft.flag("gcp_broad_project_role")
+    if _is_ai_admin_role(role):
+        draft.flag("broad_ai_model_access")
+
+
+def is_wildcard_federation_member(member: str) -> bool:
+    """A ``principalSet`` trusting a whole pool or a whole AWS account."""
+    return member.startswith("principalSet://") and (
+        WIF_ACCOUNT_ATTRIBUTE in member or member.endswith("/*")
+    )
+
+
+def _detect_gcp_sa_member(draft: NodeDraft, values: JSONDict) -> None:
+    role = _str(values, "role", "")
+    member = _str(values, "member", "")
+    draft.metadata["gcp_role"] = role
+    draft.metadata["gcp_member"] = member
+    if role != GCP_WIF_ROLE:
+        return
+    draft.metadata["workload_identity_member"] = member
+    if is_wildcard_federation_member(member):
+        draft.flag("wildcard_workload_identity")
 
 
 def _detect_gcp_service_account(draft: NodeDraft, values: JSONDict) -> None:
@@ -572,7 +763,14 @@ DETECTORS: dict[str, Callable[[NodeDraft, JSONDict], None]] = {
     "aws_iam_role_policy": _detect_policy,
     "aws_iam_policy": _detect_policy,
     "aws_iam_role": _detect_role,
+    "aws_iam_openid_connect_provider": _detect_oidc_provider,
+    "aws_apigatewayv2_route": _detect_api_route,
+    "aws_opensearch_domain": _detect_opensearch,
     "google_service_account": _detect_gcp_service_account,
+    "google_project_iam_member": _detect_gcp_project_member,
+    "google_service_account_iam_member": _detect_gcp_sa_member,
+    "google_storage_bucket": _detect_gcs_bucket,
+    "google_vertex_ai_index_endpoint": _detect_vertex_endpoint,
     "azurerm_user_assigned_identity": _detect_azure_identity,
 }
 
@@ -617,6 +815,94 @@ def _guarded_buckets(
     return protected
 
 
+def _nested_values(node: object, key: str) -> Iterator[object]:
+    """Every value stored under ``key`` at any depth of a JSON-like tree."""
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key:
+                yield value
+            else:
+                yield from _nested_values(value, key)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _nested_values(item, key)
+
+
+def _uses_kms(values: JSONDict) -> bool:
+    algorithms = _nested_values(values, "sse_algorithm")
+    return any(str(algorithm).startswith("aws:kms") for algorithm in algorithms)
+
+
+def _versioning_enabled(values: JSONDict) -> bool:
+    modern = _nested_values(values.get("versioning_configuration"), "status")
+    legacy = _nested_values(values.get("versioning"), "enabled")
+    return any(v == "Enabled" for v in modern) or any(v is True for v in legacy)
+
+
+def _bucket_controls(resources: dict[str, TfResource]) -> tuple[set[str], set[str]]:
+    """Buckets covered by SSE-KMS and by versioning (inline or standalone)."""
+    kms: set[str] = set()
+    versioned: set[str] = set()
+    for resource in resources.values():
+        if resource.type not in S3_CONTROL_TYPES:
+            continue
+        own = resource.type == "aws_s3_bucket"
+        targets = {resource.address} if own else resource.refs
+        if _uses_kms(resource.values):
+            kms.update(targets)
+        if _versioning_enabled(resource.values):
+            versioned.update(targets)
+    return kms, versioned
+
+
+def _apply_state_bucket_guards(
+    builder: GraphBuilder, resources: dict[str, TfResource]
+) -> None:
+    """Terraform state buckets must be SSE-KMS encrypted and versioned."""
+    kms, versioned = _bucket_controls(resources)
+    for address in sorted(resources):
+        draft = builder.drafts[address]
+        if draft.metadata.get("terraform_state") is not True:
+            continue
+        draft.metadata["sse_kms"] = address in kms
+        draft.metadata["versioning"] = address in versioned
+        if address not in kms:
+            draft.flag("unencrypted_state_bucket")
+        if address not in versioned:
+            draft.flag("unversioned_state_bucket")
+
+
+def _federated_roles(member: str, roles: list[NodeDraft]) -> list[NodeDraft]:
+    """AWS roles allowed to impersonate a GCP service account via WIF."""
+    if is_wildcard_federation_member(member):
+        return roles
+    return [
+        role
+        for role in roles
+        if member.endswith(f"{WIF_ROLE_ATTRIBUTE}{role.metadata['resource_name']}")
+    ]
+
+
+def _link_workload_identity(
+    builder: GraphBuilder, resources: dict[str, TfResource]
+) -> None:
+    """AWS IAM role -> GCP service account edges from Workload Identity Federation."""
+    drafts = [builder.drafts[key] for key in sorted(builder.drafts)]
+    roles = [d for d in drafts if d.resource_type == "aws_iam_role"]
+    for binding in drafts:
+        member = str(binding.metadata.get("workload_identity_member", ""))
+        if not member:
+            continue
+        accounts = sorted(
+            ref
+            for ref in resources[binding.id].refs
+            if resources[ref].type == "google_service_account"
+        )
+        for role in _federated_roles(member, roles):
+            for account in accounts:
+                builder.connect(role.id, account, "assumes", "workload identity")
+
+
 # --------------------------------------------------------------------------- #
 # Edge construction
 # --------------------------------------------------------------------------- #
@@ -631,7 +917,8 @@ def _policy_relation(policy: NodeDraft, target: NodeDraft) -> Relation:
 
 def _is_write_action(action: str) -> bool:
     verb = action.split(":")[-1]
-    return verb == "*" or verb.startswith(WRITE_VERB_PREFIXES)
+    admin = verb.lower().endswith("admin")
+    return verb == "*" or admin or verb.startswith(WRITE_VERB_PREFIXES)
 
 
 def _actions_for(policy: NodeDraft, target_type: str) -> list[str]:
@@ -716,8 +1003,10 @@ def build_resource_graph(
     for address in sorted(resources):
         builder.add(classify(resources[address]))
     _apply_bucket_guards(builder, resources)
+    _apply_state_bucket_guards(builder, resources)
     _policy_edges(builder)
     _reference_edges(builder, resources)
+    _link_workload_identity(builder, resources)
     return builder.build()
 
 

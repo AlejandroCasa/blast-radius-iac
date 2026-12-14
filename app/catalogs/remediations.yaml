@@ -98,6 +98,148 @@ terraform_templates:
       storage_encrypted = true
       kms_key_id        = aws_kms_key.data.arn
     }
+  api_auth: |-
+    # $address: require a JWT authorizer on every API Gateway route
+    resource "aws_apigatewayv2_authorizer" "${tf_name}_jwt" {
+      api_id           = aws_apigatewayv2_api.rag.id
+      authorizer_type  = "JWT"
+      identity_sources = ["$$request.header.Authorization"]
+      name             = "${tf_name}-jwt"
+      jwt_configuration {
+        audience = ["rag-api"]
+        issuer   = "https://idp.example.com/"
+      }
+    }
+
+    resource "aws_apigatewayv2_route" "$tf_name" {
+      # ...keep existing api_id, route_key, and target...
+      authorization_type = "JWT"
+      authorizer_id      = aws_apigatewayv2_authorizer.${tf_name}_jwt.id
+    }
+  vector_db_private: |-
+    # $address: VPC-only, encrypted vector store (OpenSearch k-NN)
+    resource "aws_opensearch_domain" "$tf_name" {
+      # ...keep existing domain_name, engine_version, cluster_config...
+      vpc_options {
+        subnet_ids         = [aws_subnet.private_a.id]
+        security_group_ids = [aws_security_group.vector_db.id]
+      }
+      encrypt_at_rest {
+        enabled    = true
+        kms_key_id = aws_kms_key.rag.arn
+      }
+      node_to_node_encryption {
+        enabled = true
+      }
+      domain_endpoint_options {
+        enforce_https       = true
+        tls_security_policy = "Policy-Min-TLS-1-2-2019-07"
+      }
+    }
+
+    # GCP Vertex AI Vector Search: serve the index over Private Service Connect
+    # resource "google_vertex_ai_index_endpoint" "$tf_name" {
+    #   public_endpoint_enabled = false
+    #   private_service_connect_config {
+    #     enable_private_service_connect = true
+    #     project_allowlist              = ["rag-prod"]
+    #   }
+    # }
+  ai_least_privilege: |-
+    # $address: invoke named foundation models only, never bedrock:* / aiplatform.admin
+    data "aws_iam_policy_document" "${tf_name}_ai_scoped" {
+      statement {
+        sid     = "InvokeApprovedModels"
+        effect  = "Allow"
+        actions = ["bedrock:InvokeModel", "bedrock:Retrieve"]
+        resources = [
+          "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-*",
+          "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/RAGKB01",
+        ]
+      }
+    }
+
+    resource "google_project_iam_member" "${tf_name}_vertex_user" {
+      project = "rag-prod"
+      role    = "roles/aiplatform.user"
+      member  = "serviceAccount:rag-runtime@rag-prod.iam.gserviceaccount.com"
+    }
+  gcp_scoped_role: |-
+    # $address: replace the project-wide binding with a bucket-scoped reader
+    resource "google_storage_bucket_iam_member" "${tf_name}_scoped" {
+      bucket = google_storage_bucket.corpus.name
+      role   = "roles/storage.objectViewer"
+      member = "serviceAccount:rag-runtime@rag-prod.iam.gserviceaccount.com"
+    }
+  gcs_cmek: |-
+    # $address: customer-managed encryption key and uniform access
+    resource "google_kms_crypto_key" "${tf_name}_cmek" {
+      name            = "${tf_name}-cmek"
+      key_ring        = google_kms_key_ring.data.id
+      rotation_period = "7776000s"
+    }
+
+    resource "google_storage_bucket" "$tf_name" {
+      # ...keep existing name and location...
+      uniform_bucket_level_access = true
+      public_access_prevention    = "enforced"
+      encryption {
+        default_kms_key_name = google_kms_crypto_key.${tf_name}_cmek.id
+      }
+    }
+  wif_scoped: |-
+    # $address: federate one AWS role, never a whole account or pool
+    resource "google_service_account_iam_member" "$tf_name" {
+      # ...keep existing service_account_id...
+      role   = "roles/iam.workloadIdentityUser"
+      member = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/aws-pool/attribute.aws_role/arn:aws:sts::111122223333:assumed-role/rag-orchestrator"
+    }
+  oidc_scoped: |-
+    # $address: pin GitHub OIDC trust to one repository and environment
+    data "aws_iam_policy_document" "${tf_name}_github_trust" {
+      statement {
+        effect  = "Allow"
+        actions = ["sts:AssumeRoleWithWebIdentity"]
+        principals {
+          type        = "Federated"
+          identifiers = [aws_iam_openid_connect_provider.github.arn]
+        }
+        condition {
+          test     = "StringEquals"
+          variable = "token.actions.githubusercontent.com:aud"
+          values   = ["sts.amazonaws.com"]
+        }
+        condition {
+          test     = "StringEquals"
+          variable = "token.actions.githubusercontent.com:sub"
+          values   = ["repo:acme/infra-live:environment:production"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "$tf_name" {
+      # ...keep existing name...
+      assume_role_policy = data.aws_iam_policy_document.${tf_name}_github_trust.json
+    }
+  state_backend: |-
+    # $address: SSE-KMS encrypted, versioned Terraform state backend
+    resource "aws_s3_bucket_server_side_encryption_configuration" "${tf_name}_sse" {
+      bucket = $address.id
+      rule {
+        apply_server_side_encryption_by_default {
+          sse_algorithm     = "aws:kms"
+          kms_master_key_id = aws_kms_key.tfstate.arn
+        }
+        bucket_key_enabled = true
+      }
+    }
+
+    resource "aws_s3_bucket_versioning" "${tf_name}_versioning" {
+      bucket = $address.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
 
 k8s_templates:
   default_deny: |-
@@ -210,6 +352,27 @@ k8s_templates:
       tls:
         - hosts: ["app.example.com"]
           secretName: $name-tls
+  gpu_autoscale: |-
+    # $namespace/$name: scale GPU inference on demand instead of fixed replicas
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: $name
+      namespace: $namespace
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: $name
+      minReplicas: 2
+      maxReplicas: 8
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target:
+              type: Utilization
+              averageUtilization: 70
 
 rego_rules:
   function_url:
@@ -330,6 +493,168 @@ rego_rules:
         rc.change.after.storage_encrypted == false
         msg := sprintf("%s: database storage must be encrypted", [rc.address])
       }
+  api_auth:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_apigatewayv2_route"
+        object.get(rc.change.after, "authorization_type", "NONE") == "NONE"
+        msg := sprintf("%s: API Gateway route must require an authorizer", [rc.address])
+      }
+  vector_db_public:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_opensearch_domain"
+        count(object.get(rc.change.after, "vpc_options", [])) == 0
+        msg := sprintf("%s: vector store endpoint is not VPC-isolated", [rc.address])
+      }
+
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "google_vertex_ai_index_endpoint"
+        rc.change.after.public_endpoint_enabled == true
+        msg := sprintf("%s: Vertex AI vector endpoint is public", [rc.address])
+      }
+  vector_db_encryption:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_opensearch_domain"
+        not opensearch_encrypted(rc.change.after)
+        msg := sprintf("%s: vector store must encrypt data at rest", [rc.address])
+      }
+
+      opensearch_encrypted(after) if {
+        some block in after.encrypt_at_rest
+        block.enabled == true
+      }
+  ai_wildcard:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type in {"aws_iam_policy", "aws_iam_role_policy"}
+        regex.match(`"(bedrock|sagemaker):\*"`, rc.change.after.policy)
+        msg := sprintf("%s: IAM policy grants wildcard AI model access", [rc.address])
+      }
+
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "google_project_iam_member"
+        regex.match(`^roles/aiplatform\.[A-Za-z]*[aA]dmin$`, rc.change.after.role)
+        msg := sprintf("%s: project-wide Vertex AI admin role", [rc.address])
+      }
+  gcp_broad_role:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "google_project_iam_member"
+        rc.change.after.role in gcp_broad_roles
+        msg := sprintf("%s: project-wide %s binding", [rc.address, rc.change.after.role])
+      }
+
+      gcp_broad_roles := {
+        "roles/owner",
+        "roles/editor",
+        "roles/storage.admin",
+        "roles/storage.objectAdmin",
+        "roles/iam.serviceAccountTokenCreator",
+      }
+  gcs_cmek:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "google_storage_bucket"
+        not gcs_cmek(rc.change.after)
+        msg := sprintf("%s: GCS bucket lacks a customer-managed encryption key", [rc.address])
+      }
+
+      gcs_cmek(after) if {
+        some block in after.encryption
+        block.default_kms_key_name != ""
+      }
+  wif_wildcard:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "google_service_account_iam_member"
+        rc.change.after.role == "roles/iam.workloadIdentityUser"
+        wif_wildcard_member(rc.change.after.member)
+        msg := sprintf("%s: workload identity trusts a whole pool or account", [rc.address])
+      }
+
+      wif_wildcard_member(member) if {
+        startswith(member, "principalSet://")
+        contains(member, "attribute.aws_account/")
+      }
+
+      wif_wildcard_member(member) if {
+        startswith(member, "principalSet://")
+        endswith(member, "/*")
+      }
+  oidc_wildcard:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_iam_role"
+        trust := json.unmarshal(rc.change.after.assume_role_policy)
+        some stmt in trust.Statement
+        some condition in object.get(stmt, "Condition", {})
+        some key, value in condition
+        endswith(key, "token.actions.githubusercontent.com:sub")
+        some subject in github_subjects(value)
+        contains(subject, "*")
+        msg := sprintf("%s: GitHub OIDC trust accepts wildcard subject %s", [rc.address, subject])
+      }
+
+      github_subjects(value) := [value] if is_string(value)
+
+      github_subjects(value) := value if is_array(value)
+  state_encryption:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_s3_bucket"
+        regex.match(`(?i)(tf|terraform)[-_.]?state`, rc.change.after.bucket)
+        not state_bucket_control(rc.address, "aws_s3_bucket_server_side_encryption_configuration")
+        msg := sprintf("%s: Terraform state bucket lacks SSE-KMS encryption", [rc.address])
+      }
+
+      state_bucket_control(address, control_type) if {
+        some control in input.configuration.root_module.resources
+        control.type == control_type
+        some ref in control.expressions.bucket.references
+        ref == address
+      }
+  state_versioning:
+    target: terraform
+    input: document
+    source: |-
+      deny contains msg if {
+        some rc in input.resource_changes
+        rc.type == "aws_s3_bucket"
+        regex.match(`(?i)(tf|terraform)[-_.]?state`, rc.change.after.bucket)
+        not state_bucket_control(rc.address, "aws_s3_bucket_versioning")
+        msg := sprintf("%s: Terraform state bucket must enable versioning", [rc.address])
+      }
   netpol:
     target: kubernetes
     input: combined
@@ -430,6 +755,18 @@ rego_rules:
         not input.spec.tls
         msg := sprintf("%s: Ingress must terminate TLS", [input.metadata.name])
       }
+  gpu_replicas:
+    target: kubernetes
+    input: document
+    source: |-
+      warn contains msg if {
+        input.kind in {"Deployment", "StatefulSet"}
+        input.spec.replicas > 2
+        some container in input.spec.template.spec.containers
+        to_number(object.get(container, ["resources", "limits", "nvidia.com/gpu"], 0)) > 0
+        name := input.metadata.name
+        msg := sprintf("%s/%s: %v fixed GPU replicas; add an HPA or KEDA ScaledObject", [input.kind, name, input.spec.replicas])
+      }
 
 flags:
   public_function_url:
@@ -492,6 +829,39 @@ flags:
   public_ingress:
     rego: ingress_tls
     k8s: ingress_tls
+  unauthenticated_api_route:
+    terraform: api_auth
+    rego: api_auth
+  public_vector_db:
+    terraform: vector_db_private
+    rego: vector_db_public
+  unencrypted_vector_db:
+    terraform: vector_db_private
+    rego: vector_db_encryption
+  broad_ai_model_access:
+    terraform: ai_least_privilege
+    rego: ai_wildcard
+  gcp_broad_project_role:
+    terraform: gcp_scoped_role
+    rego: gcp_broad_role
+  storage_without_cmk:
+    terraform: gcs_cmek
+    rego: gcs_cmek
+  wildcard_workload_identity:
+    terraform: wif_scoped
+    rego: wif_wildcard
+  wildcard_oidc_trust:
+    terraform: oidc_scoped
+    rego: oidc_wildcard
+  unencrypted_state_bucket:
+    terraform: state_backend
+    rego: state_encryption
+  unversioned_state_bucket:
+    terraform: state_backend
+    rego: state_versioning
+  gpu_overprovisioned:
+    rego: gpu_replicas
+    k8s: gpu_autoscale
 
 tf_k8s_bridge: |-
   # Apply the Kubernetes fix through Terraform (hashicorp/kubernetes)
