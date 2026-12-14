@@ -1,4 +1,4 @@
-.PHONY: install dev test check security docker
+.PHONY: install dev test test-e2e check security docker
 
 install:
 	uv sync --frozen
@@ -8,6 +8,9 @@ dev:
 
 test:
 	uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=85
+
+test-e2e:
+	BLAST_REQUIRE_E2E=1 uv run pytest -v tests/test_playwright_diff_smoke.py
 
 check:
 	uv lock --check
