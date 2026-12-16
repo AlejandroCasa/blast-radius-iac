@@ -17,8 +17,11 @@ from app.engine.brief import (
     usd,
 )
 from app.engine.brief_svg import (
+    SVG_NS,
     CardStat,
     SummaryCard,
+    _parse_svg,
+    escape_attr,
     render_summary_card,
     sanitize_svg,
     truncate,
@@ -345,6 +348,113 @@ def test_sanitize_strips_prolog_and_declarations() -> None:
 
 def test_sanitize_rejects_residual_suspicious_markup() -> None:
     assert sanitize_svg("<svg>< script>alert(1)</svg>") is None
+
+
+BILLION_LAUGHS = (
+    '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "lol">'
+    '<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">'
+    '<!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]>'
+    "<svg><text>&c;</text></svg>"
+)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        BILLION_LAUGHS,
+        '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>',
+        '<svg><!DOCTYPE svg [<!ENTITY x "y">]><text>&x;</text></svg>',
+        "<svg><text>&nbsp;</text></svg>",
+        "<svg><g></svg>",
+        '<svg><rect width="1></svg>',
+        "<svg><g><rect></g></rect></svg>",
+        '<svg xmlns="http://www.w3.org/1999/xhtml"><g/></svg>',
+    ],
+)
+def test_sanitize_fails_closed_on_entities_and_malformed_xml(markup: str) -> None:
+    assert sanitize_svg(markup) is None
+
+
+def test_sanitize_fails_closed_when_strip_passes_are_exhausted() -> None:
+    nested = "<script>"
+    for _ in range(12):
+        nested = f"<scr{nested}ipt>"
+    assert sanitize_svg(f"<svg>{nested}alert(1)</svg>") is None
+
+
+def test_defused_parser_rejects_inline_dtd() -> None:
+    hostile = f'<!DOCTYPE svg [<!ENTITY a "b">]><svg xmlns="{SVG_NS}">&a;</svg>'
+    assert _parse_svg(hostile) is None
+    assert _parse_svg(f'<svg xmlns="{SVG_NS}"/>') is not None
+
+
+@pytest.mark.parametrize(
+    ("markup", "forbidden"),
+    [
+        # Foreign / prefixed namespaces cannot smuggle script past the regexes.
+        (
+            '<svg><h:script xmlns:h="http://www.w3.org/1999/xhtml">alert(1)'
+            "</h:script></svg>",
+            "alert",
+        ),
+        (
+            '<svg><s:script xmlns:s="http://www.w3.org/2000/svg">alert(1)'
+            "</s:script></svg>",
+            "alert",
+        ),
+        ('<svg><rect x:onclick="alert(1)" xmlns:x="urn:x"/></svg>', "alert"),
+        # Reserved prefixes dodge the whitespace-anchored ``on*`` regex.
+        ('<svg><rect xml:onload="alert(1)"/></svg>', "alert"),
+        ('<svg><rect xlink:onclick="alert(1)"/></svg>', "alert"),
+        # SMIL and unknown elements are dropped with their subtree.
+        ('<svg><animate attributeName="fill" to="red"/></svg>', "animate"),
+        ('<svg><animateTransform attributeName="x"/></svg>', "animate"),
+        ('<svg><a href="#x"><text>pivot</text></a></svg>', "pivot"),
+        ('<svg onload="alert(1)"><g/></svg>', "onload"),
+        ('<svg><use href="https://evil.test/#x"/></svg>', "evil"),
+        ('<svg><use xlink:href="//evil.test/x.svg#y"/></svg>', "evil"),
+        # Decoded (entity / CDATA) payloads are re-validated after parsing.
+        ('<svg><rect style="fill:&#117;rl(https://evil)"/></svg>', "evil"),
+        ('<svg><rect fill="&#106;avascript:alert(1)"/></svg>', "javascript"),
+        ("<svg><style>&#64;import 'x.css';</style></svg>", "import"),
+        (
+            "<svg><style><![CDATA[a{b:u]]><![CDATA[rl(https://evil)}]]></style></svg>",
+            "evil",
+        ),
+        ("<svg><style><g/>a{b:c}</style></svg>", "style"),
+    ],
+)
+def test_sanitize_neutralizes_tree_level_bypasses(markup: str, forbidden: str) -> None:
+    cleaned = sanitize_svg(markup)
+    assert cleaned is not None
+    assert cleaned.startswith(SVG_PREFIX)
+    assert forbidden not in cleaned.removeprefix(SVG_PREFIX)
+    assert sanitize_svg(cleaned) == cleaned
+
+
+def test_sanitize_keeps_xlink_references_and_escapes_text() -> None:
+    markup = (
+        '<svg><use xlink:href="#n" xml:space="preserve"/>'
+        "<text>&lt;script&gt; a &amp; b<!-- note --></text> tail"
+        '<image href="#sprite"/></svg>'
+    )
+    assert sanitize_svg(markup) == (
+        f'{SVG_PREFIX} xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<use xlink:href="#n" xml:space="preserve"/>'
+        "<text>&lt;script&gt; a &amp; b</text> tail"
+        '<image href="#sprite"/></svg>'
+    )
+
+
+def test_sanitize_preserves_tails_of_dropped_elements() -> None:
+    markup = "<svg><text>a<a>x</a>b</text><desc>\n</desc></svg>"
+    assert sanitize_svg(markup) == f"{SVG_PREFIX}><text>ab</text><desc>\n</desc></svg>"
+
+
+def test_escape_attr_round_trips_through_sanitizer() -> None:
+    assert escape_attr("a&<>\"\n\t\r'") == "a&amp;&lt;&gt;&quot;&#10;&#9;&#13;'"
+    markup = f'{SVG_PREFIX} aria-label="{escape_attr("x\ny & \'z\'")}"></svg>'
+    assert sanitize_svg(markup) == markup
 
 
 def test_summary_card_is_escaped_and_deterministic() -> None:

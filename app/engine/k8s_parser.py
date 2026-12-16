@@ -1,5 +1,6 @@
 """Deterministic parser for multi-document Kubernetes YAML manifests."""
 
+import math
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -130,15 +131,23 @@ def _draft(
     )
 
 
+def _finite_float(
+    text: str, default: float, scale: float = 1.0, divisor: float = 1.0
+) -> float:
+    """``float(text) * scale / divisor``, or ``default`` if malformed/non-finite."""
+    try:
+        value = float(text) * scale / divisor
+    except ValueError:
+        return default
+    return value if math.isfinite(value) else default
+
+
 def parse_quantity_cpu(value: object) -> float:
     """Convert a CPU quantity (``500m``, ``2``) to cores."""
     text = str(value).strip()
-    try:
-        if text.endswith("m"):
-            return float(text[:-1]) / 1000
-        return float(text)
-    except ValueError:
-        return CPU_DEFAULT_CORES
+    if text.endswith("m"):
+        return _finite_float(text[:-1], CPU_DEFAULT_CORES, divisor=1000)
+    return _finite_float(text, CPU_DEFAULT_CORES)
 
 
 def parse_quantity_memory(value: object) -> float:
@@ -146,14 +155,10 @@ def parse_quantity_memory(value: object) -> float:
     text = str(value).strip()
     for suffix in sorted(MEMORY_UNITS, key=len, reverse=True):
         if text.endswith(suffix):
-            try:
-                return float(text[: -len(suffix)]) * MEMORY_UNITS[suffix]
-            except ValueError:
-                return MEMORY_DEFAULT_GIB
-    try:
-        return float(text) / 1024**3
-    except ValueError:
-        return MEMORY_DEFAULT_GIB
+            return _finite_float(
+                text[: -len(suffix)], MEMORY_DEFAULT_GIB, scale=MEMORY_UNITS[suffix]
+            )
+    return _finite_float(text, MEMORY_DEFAULT_GIB, divisor=1024**3)
 
 
 # --------------------------------------------------------------------------- #
@@ -176,6 +181,8 @@ def load_documents(payload: str) -> list[JSONDict]:
         raw_docs = list(yaml.safe_load_all(payload))
     except yaml.YAMLError as exc:
         raise KubernetesManifestError(f"invalid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise KubernetesManifestError("invalid YAML: nesting is too deep") from exc
     return [doc for raw in raw_docs for doc in _expand(raw)]
 
 

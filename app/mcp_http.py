@@ -6,14 +6,19 @@
   ``MCP-Protocol-Version`` (``400`` otherwise).
 * Requests answer ``200 application/json``; notifications and client responses
   answer ``202 Accepted`` with an empty body.
+  A sent ``MCP-Protocol-Version`` must also match the version negotiated for
+  the session (``400`` otherwise).
+* ``Accept``, when sent, must admit ``application/json`` (``406`` otherwise).
+* Bodies are strict RFC 8259 JSON (``NaN`` / ``Infinity`` are parse errors) and
+  carry exactly one JSON-RPC object: batches are rejected (MCP ``2025-06-18``).
 * ``DELETE /mcp`` closes a session (``204``, or ``404`` when unknown).
 * ``GET /mcp`` answers ``405``: this server never opens server-initiated SSE.
 
 Browser ``Origin`` headers are restricted to loopback hosts to block DNS
-rebinding, request bodies are size-capped, and failures never leak tracebacks.
+rebinding (malformed origins are rejected too), request bodies are size-capped,
+and failures never leak tracebacks.
 """
 
-import json
 import secrets
 import threading
 from collections import OrderedDict
@@ -31,6 +36,7 @@ from app.mcp.server import (
     MAX_MESSAGE_BYTES,
     PARSE_ERROR,
     PROTOCOL_VERSIONS,
+    decode_json,
     error_response,
 )
 from app.mcp.tools import JsonObject
@@ -40,6 +46,7 @@ SESSION_HEADER = "Mcp-Session-Id"
 PROTOCOL_HEADER = "MCP-Protocol-Version"
 MAX_SESSIONS = 1024
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+JSON_MEDIA_RANGES = frozenset({"application/json", "application/*", "*/*"})
 CLIENT_ERROR_CODES = frozenset({PARSE_ERROR, INVALID_REQUEST})
 
 router = APIRouter(tags=["mcp"])
@@ -94,11 +101,32 @@ def rpc_error(http_status: int, code: int, message: str) -> JSONResponse:
     return JSONResponse(error_response(None, code, message), status_code=http_status)
 
 
+def _origin_hostname(origin: str) -> str | None:
+    try:
+        return urlsplit(origin).hostname
+    except ValueError:
+        return None
+
+
 def _origin_rejection(request: Request) -> Response | None:
     origin = request.headers.get("origin")
-    if origin is None or urlsplit(origin).hostname in LOOPBACK_HOSTS:
+    if origin is None or _origin_hostname(origin) in LOOPBACK_HOSTS:
         return None
     return rpc_error(status.HTTP_403_FORBIDDEN, INVALID_REQUEST, "Forbidden origin")
+
+
+def _accept_rejection(request: Request) -> Response | None:
+    accept = request.headers.get("accept")
+    if accept is None:
+        return None
+    ranges = {part.split(";")[0].strip().lower() for part in accept.split(",")}
+    if ranges & JSON_MEDIA_RANGES:
+        return None
+    return rpc_error(
+        status.HTTP_406_NOT_ACCEPTABLE,
+        INVALID_REQUEST,
+        "Accept must include application/json",
+    )
 
 
 def _content_type_rejection(request: Request) -> Response | None:
@@ -124,7 +152,13 @@ def _protocol_rejection(request: Request) -> Response | None:
 
 
 def _header_rejection(request: Request) -> Response | None:
-    for check in (_origin_rejection, _content_type_rejection, _protocol_rejection):
+    checks = (
+        _origin_rejection,
+        _accept_rejection,
+        _content_type_rejection,
+        _protocol_rejection,
+    )
+    for check in checks:
         rejection = check(request)
         if rejection is not None:
             return rejection
@@ -139,9 +173,17 @@ def _session_rejection(request: Request, sessions: SessionRegistry) -> Response 
             INVALID_REQUEST,
             f"Missing {SESSION_HEADER} header; call initialize first",
         )
-    if sessions.get(session_id) is None:
+    negotiated = sessions.get(session_id)
+    if negotiated is None:
         return rpc_error(
             status.HTTP_404_NOT_FOUND, INVALID_REQUEST, "Unknown or expired session"
+        )
+    version = request.headers.get(PROTOCOL_HEADER)
+    if version is not None and version != negotiated:
+        return rpc_error(
+            status.HTTP_400_BAD_REQUEST,
+            INVALID_REQUEST,
+            f"{PROTOCOL_HEADER} {version} does not match negotiated {negotiated}",
         )
     return None
 
@@ -204,7 +246,7 @@ async def mcp_post(request: Request, server: Server, sessions: Sessions) -> Resp
             "Request too large",
         )
     try:
-        message = json.loads(body)
+        message = decode_json(body)
     except (ValueError, RecursionError):
         return rpc_error(status.HTTP_400_BAD_REQUEST, PARSE_ERROR, "Parse error")
     if is_initialize_request(message):
@@ -218,7 +260,7 @@ async def mcp_post(request: Request, server: Server, sessions: Sessions) -> Resp
 @router.delete(MCP_PATH, response_model=None)
 def mcp_delete(request: Request, sessions: Sessions) -> Response:
     """Terminate a session."""
-    rejection = _origin_rejection(request)
+    rejection = _origin_rejection(request) or _protocol_rejection(request)
     if rejection is not None:
         return rejection
     session_id = request.headers.get(SESSION_HEADER)

@@ -6,19 +6,98 @@
 * :func:`render_summary_card` draws a deterministic, compact topology summary
   card server-side, so API and CLI consumers always receive a complete brief.
 
-Sanitization is a defensive regex pass applied to a fixed point (so nested
-tricks such as ``<scr<script></script>ipt>`` collapse), followed by a
-verification step that rejects anything still suspicious. The brief then embeds
-the SVG as an ``<img>`` data URI, a context in which browsers never execute
-script even if a construct slipped through.
+Sanitization runs in two layers:
+
+1. A defensive regex pre-strip applied to a fixed point (so nested tricks such
+   as ``<scr<script></script>ipt>`` collapse) that removes prolog/DTD
+   declarations, blocked elements, event handlers, and unsafe links, so valid
+   client exports parse cleanly.
+2. A fail-closed XML pass: the markup is parsed with :mod:`defusedxml` (DTDs,
+   entities, and external references forbidden), every element is walked
+   against a strict SVG allowlist, every attribute and ``<style>`` block is
+   re-validated on its *decoded* value, and the surviving tree is re-serialized
+   canonically. Any parse error, entity/DTD attempt, or non-``<svg>`` root
+   yields ``None``.
+
+The brief then embeds the SVG as an ``<img>`` data URI, a context in which
+browsers never execute script even if a construct slipped through.
 """
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from html import escape
+from typing import Protocol
+
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import ParseError, fromstring
+
+
+class Element(Protocol):
+    """Read-only view of a parsed XML element (structural, stdlib-compatible)."""
+
+    @property
+    def tag(self) -> str: ...
+
+    @property
+    def text(self) -> str | None: ...
+
+    @property
+    def tail(self) -> str | None: ...
+
+    @property
+    def attrib(self) -> dict[str, str]: ...
+
+    def __iter__(self) -> Iterator["Element"]: ...
+
+    def __len__(self) -> int: ...
+
 
 SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+XML_NS = "http://www.w3.org/XML/1998/namespace"
 MAX_SANITIZE_PASSES = 8
+
+ALLOWED_ELEMENTS: frozenset[str] = frozenset(
+    {
+        "svg",
+        "g",
+        "defs",
+        "symbol",
+        "title",
+        "desc",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+        "path",
+        "text",
+        "tspan",
+        "use",
+        "image",
+        "linearGradient",
+        "radialGradient",
+        "stop",
+        "clipPath",
+        "mask",
+        "pattern",
+        "marker",
+        "style",
+        "filter",
+        "feBlend",
+        "feColorMatrix",
+        "feComposite",
+        "feDropShadow",
+        "feFlood",
+        "feGaussianBlur",
+        "feMerge",
+        "feMergeNode",
+        "feOffset",
+    }
+)
+_NS_PREFIXES: dict[str, str] = {XLINK_NS: "xlink", XML_NS: "xml"}
 
 _SVG_BODY = re.compile(r"<svg\b.*</svg\s*>", re.IGNORECASE | re.DOTALL)
 _BLOCKED_TAGS = r"script|foreignobject|iframe|object|embed|audio|video|handler|set"
@@ -27,12 +106,15 @@ _PAIRED_BLOCKED = re.compile(
 )
 _LONE_BLOCKED = re.compile(rf"</?(?:{_BLOCKED_TAGS})\b[^>]*>", re.IGNORECASE)
 _DECLARATIONS = re.compile(r"<!(?:DOCTYPE|ENTITY)[^>]*>|<\?[^>]*\?>", re.IGNORECASE)
+# Unquoted values stop before a self-closing ``/>`` so ``<rect onload=x/>``
+# keeps a well-formed ``<rect/>``.
+_UNQUOTED = r"""(?:[^\s/>"']|/(?!>))+"""
 _EVENT_ATTR = re.compile(
-    r"""\s+on[a-z0-9_:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", re.IGNORECASE
+    rf"""\s+on[a-z0-9_:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|{_UNQUOTED})""", re.IGNORECASE
 )
 # Only same-document references (``#id``) survive; any other link is dropped.
 _EXTERNAL_HREF = re.compile(
-    r"""\s+(?:xlink:)?href\s*=\s*(?:"(?!\#)[^"]*"|'(?!\#)[^']*'|(?![\#"'])[^\s>]+)""",
+    rf"""\s+(?:xlink:)?href\s*=\s*(?:"(?!\#)[^"]*"|'(?!\#)[^']*'|(?!\#){_UNQUOTED})""",
     re.IGNORECASE,
 )
 _SMIL_HREF = re.compile(
@@ -67,17 +149,18 @@ def _strip_once(markup: str) -> str:
     return markup
 
 
-def _ensure_namespace(markup: str) -> str:
-    opening = _SVG_OPEN.match(markup)
-    if opening is None or "xmlns=" in opening.group(0):
-        return markup
-    return markup.replace("<svg", f'<svg xmlns="{SVG_NS}"', 1)
+def _ensure_namespace(markup: str, opening: str) -> str:
+    """Declare the SVG (and, if referenced, XLink) namespace on the root."""
+    declarations = ""
+    if "xmlns=" not in opening:
+        declarations += f' xmlns="{SVG_NS}"'
+    if "xlink:" in markup and "xmlns:xlink=" not in opening:
+        declarations += f' xmlns:xlink="{XLINK_NS}"'
+    return markup.replace("<svg", f"<svg{declarations}", 1)
 
 
-def sanitize_svg(markup: str | None) -> str | None:
-    """Return a script-free standalone ``<svg>`` or ``None`` if unusable."""
-    if not markup:
-        return None
+def _pre_strip(markup: str) -> str | None:
+    """Regex layer: extract the ``<svg>`` body and strip it to a fixed point."""
     body = _SVG_BODY.search(markup)
     if body is None:
         return None
@@ -87,9 +170,125 @@ def sanitize_svg(markup: str | None) -> str | None:
         if stripped == cleaned:
             break
         cleaned = stripped
-    if _SUSPICIOUS.search(cleaned) or not _SVG_OPEN.match(cleaned):
+    opening = _SVG_OPEN.match(cleaned)
+    if _SUSPICIOUS.search(cleaned) or opening is None:
         return None
-    return _ensure_namespace(cleaned)
+    return _ensure_namespace(cleaned, opening.group(0))
+
+
+def _split(name: str) -> tuple[str, str]:
+    """Split an ElementTree ``{namespace}local`` name."""
+    if name.startswith("{"):
+        namespace, _, local = name[1:].partition("}")
+        return namespace, local
+    return "", name
+
+
+def escape_attr(value: str) -> str:
+    """Escape a double-quoted XML attribute value (keeps ``'`` readable)."""
+    return (
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("\n", "&#10;")
+        .replace("\r", "&#13;")
+        .replace("\t", "&#9;")
+    )
+
+
+def _element_allowed(element: Element) -> bool:
+    namespace, local = _split(element.tag)
+    if namespace != SVG_NS or local not in ALLOWED_ELEMENTS:
+        return False
+    if local == "style":
+        return len(element) == 0 and not _CSS_DANGER.search(element.text or "")
+    return True
+
+
+def _attr_qualified_name(key: str) -> str | None:
+    namespace, local = _split(key)
+    if not namespace:
+        return local
+    prefix = _NS_PREFIXES.get(namespace)
+    return None if prefix is None else f"{prefix}:{local}"
+
+
+def _attr_allowed(local: str, value: str) -> bool:
+    lowered = local.lower()
+    if lowered.startswith("on"):
+        return False
+    if lowered == "href":
+        return value.strip().startswith("#")
+    return not _CSS_DANGER.search(value)
+
+
+@dataclass
+class _Writer:
+    """Canonical serializer for an allowlisted SVG tree."""
+
+    parts: list[str] = field(default_factory=list)
+    uses_xlink: bool = False
+
+    def attributes(self, element: Element) -> str:
+        rendered: list[str] = []
+        for key, value in element.attrib.items():
+            name = _attr_qualified_name(key)
+            if name is None or not _attr_allowed(_split(key)[1], value):
+                continue
+            self.uses_xlink = self.uses_xlink or name.startswith("xlink:")
+            rendered.append(f' {name}="{escape_attr(value)}"')
+        return "".join(rendered)
+
+    def children(self, element: Element) -> None:
+        if element.text:
+            self.parts.append(escape(element.text))
+        for child in element:
+            if _element_allowed(child):
+                self.element(child)
+            if child.tail:
+                self.parts.append(escape(child.tail))
+
+    def element(self, element: Element) -> None:
+        local = _split(element.tag)[1]
+        attrs = self.attributes(element)
+        start = len(self.parts)
+        self.children(element)
+        if len(self.parts) == start:
+            self.parts.append(f"<{local}{attrs}/>")
+            return
+        self.parts.insert(start, f"<{local}{attrs}>")
+        self.parts.append(f"</{local}>")
+
+    def document(self, root: Element) -> str:
+        attrs = self.attributes(root)
+        self.children(root)
+        xlink = f' xmlns:xlink="{XLINK_NS}"' if self.uses_xlink else ""
+        return f'<svg xmlns="{SVG_NS}"{xlink}{attrs}>{"".join(self.parts)}</svg>'
+
+
+def _parse_svg(markup: str) -> Element | None:
+    """Defused, fail-closed XML parse; ``None`` unless the root is ``<svg>``."""
+    try:
+        root = fromstring(
+            markup, forbid_dtd=True, forbid_entities=True, forbid_external=True
+        )
+    except (DefusedXmlException, ParseError):
+        return None
+    return root if root.tag == f"{{{SVG_NS}}}svg" else None
+
+
+def sanitize_svg(markup: str | None) -> str | None:
+    """Return a script-free standalone ``<svg>`` or ``None`` if unusable."""
+    if not markup:
+        return None
+    cleaned = _pre_strip(markup)
+    if cleaned is None:
+        return None
+    root = _parse_svg(cleaned)
+    if root is None:
+        return None
+    return _Writer().document(root)
 
 
 # --------------------------------------------------------------------------- #
@@ -269,7 +468,7 @@ def render_summary_card(card: SummaryCard) -> str:
     return (
         f'<svg xmlns="{SVG_NS}" width="{CARD_WIDTH}" height="{CARD_HEIGHT}" '
         f'viewBox="0 0 {CARD_WIDTH} {CARD_HEIGHT}" role="img" '
-        f'aria-label="{escape(card.title)}">'
+        f'aria-label="{escape_attr(card.title)}">'
         f'<rect width="{CARD_WIDTH}" height="{CARD_HEIGHT}" rx="14" '
         f'fill="{BACKGROUND}"/>{body}</svg>'
     )

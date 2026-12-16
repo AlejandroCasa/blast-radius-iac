@@ -136,14 +136,21 @@ SIMPLE_ESCAPES: dict[str, str] = {
     "\\": "\\",
 }
 UNICODE_ESCAPE_WIDTH: dict[str, int] = {"u": 4, "U": 8}
+# Bounds recursion (brackets, unary chains, conditionals, nested blocks, and
+# nested string interpolations in both the lexer and the parser) far below the
+# interpreter limit, so hostile input fails with a syntax error instead of
+# ``RecursionError``.
+MAX_NESTING_DEPTH = 64
 
 
 def _syntax_error(line: int, message: str) -> TerraformPlanError:
     return TerraformPlanError(f"HCL syntax error (line {line}): {message}")
 
 
-def _scan_quoted(text: str, pos: int, line: int) -> int:
+def _scan_quoted(text: str, pos: int, line: int, nesting: int = 0) -> int:
     """Index of the closing quote of a string whose body starts at ``pos``."""
+    if nesting > MAX_NESTING_DEPTH:
+        raise _syntax_error(line, f"nesting exceeds {MAX_NESTING_DEPTH} levels")
     while pos < len(text):
         char = text[pos]
         if char == '"':
@@ -153,19 +160,19 @@ def _scan_quoted(text: str, pos: int, line: int) -> int:
         if char == "\\" or text.startswith(("$${", "%%{"), pos):
             pos += 2
         elif text.startswith(("${", "%{"), pos):
-            pos = _scan_braces(text, pos + 2, line)
+            pos = _scan_braces(text, pos + 2, line, nesting + 1)
         else:
             pos += 1
     raise _syntax_error(line, "unterminated string literal")
 
 
-def _scan_braces(text: str, pos: int, line: int) -> int:
+def _scan_braces(text: str, pos: int, line: int, nesting: int) -> int:
     """Index just past the ``}`` closing an interpolation opened before ``pos``."""
     depth = 1
     while pos < len(text):
         char = text[pos]
         if char == '"':
-            pos = _scan_quoted(text, pos + 1, line)
+            pos = _scan_quoted(text, pos + 1, line, nesting)
         elif char == "{":
             depth += 1
         elif char == "}":
@@ -200,7 +207,7 @@ def template_parts(raw: str, line: int, escapes: bool) -> TemplateParts:
             buffer.append(raw[pos + 1 : pos + 3])
             pos += 3
         elif raw.startswith("${", pos):
-            end = _scan_braces(raw, pos + 2, line)
+            end = _scan_braces(raw, pos + 2, line, nesting=1)
             _flush(parts, buffer)
             parts.append((True, raw[pos + 2 : end - 1].strip("~ \t\r\n")))
             pos = end
@@ -298,9 +305,10 @@ CLOSERS: frozenset[str] = frozenset({"}", "]", ")"})
 class Parser:
     """Recursive-descent parser over a token list (newlines are insignificant)."""
 
-    def __init__(self, tokens: list[Token]) -> None:
+    def __init__(self, tokens: list[Token], depth: int = 0) -> None:
         self.tokens = tokens
         self.index = 0
+        self.depth = depth
 
     # -- token helpers ----------------------------------------------------- #
 
@@ -331,6 +339,12 @@ class Parser:
         found = "end of input" if token.kind == "eof" else repr(token.value)
         return _syntax_error(token.line, f"{message}, found {found}")
 
+    def _enter(self) -> None:
+        """Descend one nesting level or fail on pathologically deep input."""
+        self.depth += 1
+        if self.depth > MAX_NESTING_DEPTH:
+            raise self.error(self.peek(), f"nesting exceeds {MAX_NESTING_DEPTH} levels")
+
     # -- structure --------------------------------------------------------- #
 
     def parse_file(self) -> Body:
@@ -339,6 +353,7 @@ class Parser:
 
     def parse_body(self, closing: str | None) -> Body:
         """Parse attributes and blocks until ``closing`` (or end of input)."""
+        self._enter()
         body = Body()
         while not self._body_done(closing):
             name = self.advance()
@@ -351,6 +366,7 @@ class Parser:
                 body.blocks.append(self._parse_block(name))
         if closing is not None:
             self.advance()
+        self.depth -= 1
         return body
 
     def _body_done(self, closing: str | None) -> bool:
@@ -381,9 +397,11 @@ class Parser:
         if not self.at("?"):
             return condition
         self.advance()
+        self._enter()
         when_true = self.parse_expression()
         self.expect(":")
         when_false = self.parse_expression()
+        self.depth -= 1
         return Unknown((condition, when_true, when_false))
 
     def _parse_binary(self) -> Expr:
@@ -394,6 +412,12 @@ class Parser:
         return left
 
     def _parse_unary(self) -> Expr:
+        self._enter()
+        expr = self._unary()
+        self.depth -= 1
+        return expr
+
+    def _unary(self) -> Expr:
         if not (self.at("-") or self.at("!")):
             return self._parse_postfix()
         operator = self.advance().value
@@ -461,7 +485,7 @@ class Parser:
             return "".join(text for _, text in token.parts)
         parts: list[str | Interp] = [
             (
-                Interp(text, parse_expression_source(text, token.line))
+                Interp(text, parse_expression_source(text, token.line, self.depth))
                 if is_interp
                 else text
             )
@@ -543,9 +567,9 @@ def _number(text: str) -> int | float:
     return int(text) if text.isdigit() else float(text)
 
 
-def parse_expression_source(source: str, line: int) -> Expr:
-    """Parse the source of a single ``${...}`` interpolation."""
-    parser = Parser(Lexer(source, line).run())
+def parse_expression_source(source: str, line: int, depth: int = 0) -> Expr:
+    """Parse the source of a single ``${...}`` interpolation at ``depth``."""
+    parser = Parser(Lexer(source, line).run(), depth)
     expr = parser.parse_expression()
     if parser.peek().kind != "eof":
         raise parser.error(parser.peek(), "unexpected token in interpolation")

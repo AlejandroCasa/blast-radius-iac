@@ -78,6 +78,15 @@ def canonical_json(document: object) -> str:
     )
 
 
+def _reject_constant(token: str) -> object:
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+
+def decode_json(raw: str | bytes) -> object:
+    """Strict RFC 8259 decode: ``NaN`` / ``Infinity`` are parse errors."""
+    return json.loads(raw, parse_constant=_reject_constant)
+
+
 def encode_message(message: JsonObject) -> str:
     """Single-line ASCII-safe JSON for the wire (never contains a newline)."""
     return json.dumps(message, separators=(",", ":"))
@@ -188,7 +197,7 @@ class McpServer:
                 error_response(None, INVALID_REQUEST, "Request too large")
             )
         try:
-            message = json.loads(line)
+            message = decode_json(line)
         except (ValueError, RecursionError):
             return encode_message(error_response(None, PARSE_ERROR, "Parse error"))
         reply = self.handle(message)
