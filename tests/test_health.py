@@ -2,6 +2,7 @@
 
 from fastapi.testclient import TestClient
 
+from app import __version__
 from app.main import app
 
 
@@ -13,7 +14,7 @@ def test_health_endpoint_returns_ok() -> None:
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["service"] == "BlastRadius-IaC"
-    assert payload["version"] == "0.1.0"
+    assert payload["version"] == __version__ == "1.0.0"
 
 
 def test_cockpit_root_renders_html() -> None:

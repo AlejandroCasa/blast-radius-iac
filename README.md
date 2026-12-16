@@ -55,3 +55,28 @@ Run the full `L2` local verification gate (1:1 parity with GitHub Actions CI):
 ```bash
 make check
 ```
+
+## Packaging
+
+Build the sdist and wheel (written to the git-ignored `dist/`). The wheel ships every catalog, fixture, template, and static asset as package data:
+
+```bash
+make build
+uv run --isolated --no-project --with dist/blast_radius_iac-1.0.0-py3-none-any.whl -- blast-radius --help
+```
+
+## Kubernetes
+
+Hardened manifests live in `k8s/`: non-root UID/GID `10001`, `RuntimeDefault` seccomp, read-only root filesystem with `emptyDir` volumes for `/tmp` and `/data` (`BLAST_DB_PATH=/data/blast_radius.db`), all capabilities dropped, CPU/memory limits, `/health` probes on port `8080`, a `ClusterIP` service, and default-deny NetworkPolicies. Build the `blast-radius-iac:1.0.0` image, then verify the manifests against `policy/k8s.rego` before applying them:
+
+```bash
+docker build -t blast-radius-iac:1.0.0 .
+make k8s-policy   # conftest test k8s/ -p policy/
+kubectl create namespace blast-radius-iac
+kubectl apply -f k8s/
+```
+
+## Release & Security
+
+- Release notes: [`CHANGELOG.md`](CHANGELOG.md) (Keep a Changelog, SemVer).
+- Supported versions and private vulnerability reporting: [`SECURITY.md`](SECURITY.md).

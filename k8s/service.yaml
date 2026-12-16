@@ -1,0 +1,18 @@
+# Cluster-internal service only: expose via an authenticated ingress if needed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: blast-radius-iac
+  namespace: blast-radius-iac
+  labels:
+    app.kubernetes.io/name: blast-radius-iac
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: blast-radius-iac
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,25 @@
+# Default-deny for the namespace, then allow only in-cluster HTTP to the
+# cockpit. BlastRadius-IaC is 100% offline, so no egress is permitted.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: blast-radius-iac
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blast-radius-iac-allow-http
+  namespace: blast-radius-iac
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: blast-radius-iac
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP

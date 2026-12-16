@@ -1,4 +1,4 @@
-.PHONY: install dev test test-e2e check security docker
+.PHONY: install dev test test-e2e check security docker build k8s-policy
 
 install:
 	uv sync --frozen
@@ -28,3 +28,9 @@ security:
 
 docker:
 	docker build -t blast-radius-iac:local .
+
+build:
+	uv build --no-sources
+
+k8s-policy:
+	conftest test k8s/ -p policy/

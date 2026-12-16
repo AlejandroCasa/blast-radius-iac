@@ -1,0 +1,106 @@
+# Hardened, read-only BlastRadius-IaC cockpit deployment.
+# Enforced by policy/k8s.rego: `conftest test k8s/ -p policy/`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: blast-radius-iac
+  namespace: blast-radius-iac
+  labels:
+    app.kubernetes.io/name: blast-radius-iac
+    app.kubernetes.io/version: "1.0.0"
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blast-radius-iac
+  namespace: blast-radius-iac
+  labels:
+    app.kubernetes.io/name: blast-radius-iac
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: cockpit
+spec:
+  # SQLite WAL lives on a pod-local volume: keep a single writer replica.
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: blast-radius-iac
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blast-radius-iac
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: cockpit
+    spec:
+      serviceAccountName: blast-radius-iac
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: blast-radius-iac
+          image: blast-radius-iac:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: BLAST_ENV
+              value: production
+            - name: BLAST_DB_PATH
+              value: /data/blast_radius.db
+            - name: BLAST_LOG_LEVEL
+              value: INFO
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi

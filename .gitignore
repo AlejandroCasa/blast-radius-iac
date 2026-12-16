@@ -10,6 +10,11 @@ __pycache__/
 coverage.xml
 htmlcov/
 
+# Build artifacts (uv build)
+dist/
+build/
+*.egg-info/
+
 # Local data & audit logs
 *.db
 *.db-shm
